@@ -397,7 +397,8 @@ func _test_diagnostics() -> void:
 func _test_dead_end_keeps_the_line(rollback: bool) -> void:
 	# main: line A -> Set Int(Count = Count + 1) -> tail, with nothing connected after the tail.
 	for tail in [
-			_node("tail", "switchOnEnum", {"variable": "mode"}), _node("tail", "randomBranch", {"options": [{"id": "only", "weight": 1}]}),
+			_node("tail", "switchOnEnum", {"variable": "mode"}), _node("tail", "switchOnEnumValue", {"enumValues": ["x"]}),
+			_node("tail", "randomBranch", {"options": [{"id": "only", "weight": 1}]}),
 			_node("tail", "runScript", {"script": "empty.json"}), _node("tail", "blockRollback"), _node("tail", "branch", {"value": true}),
 			_node("tail", "setBackgroundImage"), _node("tail", "playAudio"), _node("tail", "setInt", {"variable": "other", "value": 1})]:
 		var main := _script(

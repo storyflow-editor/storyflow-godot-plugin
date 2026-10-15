@@ -245,6 +245,7 @@ enum NodeType {
 	GET_DATA,
 	SET_DATA,
 	BLOCK_ROLLBACK,
+	SWITCH_ON_ENUM_VALUE,
 }
 
 enum VariableType {
@@ -343,6 +344,7 @@ static var _node_type_map: Dictionary = {
 	"setEnum": NodeType.SET_ENUM,
 	"equalEnum": NodeType.EQUAL_ENUM,
 	"switchOnEnum": NodeType.SWITCH_ON_ENUM,
+	"switchOnEnumValue": NodeType.SWITCH_ON_ENUM_VALUE,
 	"randomBranch": NodeType.RANDOM_BRANCH,
 	"blockRollback": NodeType.BLOCK_ROLLBACK,
 

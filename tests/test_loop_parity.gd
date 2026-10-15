@@ -161,7 +161,8 @@ func _test_unconnected_option_in_loop_body(rollback: bool) -> void:
 func _test_line_in_called_script(rollback: bool) -> void:
 	for tail in _tails():
 		if tail.name not in ["Set Int", "Set Background Image", "Play Audio", "Random Branch whose selected output is unconnected",
-				"Switch On Enum with no output for the value", "Run Script whose output is unconnected"]:
+				"Switch On Enum with no output for the value", "Switch On Enum Value with no output for the value",
+				"Run Script whose output is unconnected"]:
 			continue
 		var main := _script(
 			_loop_nodes("outer", "array", "outerEntries") + [
@@ -529,6 +530,10 @@ func _tails() -> Array:
 			"variables": [_variable("zero", "integer", 0)]}),
 		_tail("Switch On Enum with no output for the value", "switchOnEnum", {"variable": "mode"},
 			{"variables": [_variable("mode", "enum", "x", {"enumValues": ["x"]})]}),
+		_tail("Switch On Enum Value with no output for the value", "switchOnEnumValue", {"enumValues": ["x"]}, {
+			"nodes": [_node("tailValue", "getEnum", {"variable": "mode"})],
+			"edges": [_data("tailValue", "enum-", "tail", "enum-1")],
+			"variables": [_variable("mode", "enum", "x", {"enumValues": ["x"]})]}),
 		_tail("Block Rollback", "blockRollback"),
 		_tail("Run Script whose output is unconnected", "runScript", {"script": "empty.json"}),
 		_tail("Run Flow into a flow with nothing after its entry", "runFlow", {"flowId": "side"},

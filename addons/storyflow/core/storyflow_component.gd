@@ -1998,6 +1998,7 @@ func _build_dispatch_table() -> void:
 
 	# Enum / random
 	_node_handlers[NT.SWITCH_ON_ENUM] = _handle_switch_on_enum
+	_node_handlers[NT.SWITCH_ON_ENUM_VALUE] = _handle_switch_on_enum_value
 	_node_handlers[NT.RANDOM_BRANCH] = _handle_random_branch
 	_node_handlers[NT.BLOCK_ROLLBACK] = _handle_block_rollback
 
@@ -2828,6 +2829,23 @@ func _handle_switch_on_enum(node: Dictionary) -> void:
 
 	var source_handle := StoryFlowHandles.source(node["id"], enum_value)
 	_process_next_node(source_handle)
+
+
+func _handle_switch_on_enum_value(node: Dictionary) -> void:
+	# The value arrives on the enum pin, so a character's or a Data Asset's enum can drive it
+	var node_id: String = node["id"]
+	var enum_value := ""
+	if _evaluator:
+		enum_value = _evaluator.evaluate_enum_input(node_id, StoryFlowHandles.IN_ENUM1, "")
+
+	# Connections are looked up by their exact handle, so "Act1" never leaves through "Act10" and an
+	# empty value matches no output. An unconnected output at the end of a ForEach body is a
+	# finished iteration: _process_next_node continues the loop.
+	var source_handle := StoryFlowHandles.source(node_id, enum_value)
+	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty() or not _context.loop_stack.is_empty():
+		_process_next_node(source_handle)
+	else:
+		push_warning("StoryFlow: switchOnEnumValue node %s has no output connected for enum value '%s'" % [node_id, enum_value])
 
 
 func _handle_random_branch(node: Dictionary) -> void:
