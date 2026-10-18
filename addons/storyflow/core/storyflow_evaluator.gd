@@ -456,8 +456,11 @@ func evaluate_integer_from_node(node_id: String, source_handle: String = "") -> 
 			result = 1 if input else 0
 
 		StoryFlowTypes.NodeType.FLOAT_TO_INT:
-			var input := evaluate_float_input(node_id, StoryFlowHandles.IN_FLOAT, _get_data_float(data, "value", 0.0))
-			result = floori(input)
+			# Math.round, as the editor converts: the nearest integer, an exact half toward positive
+			# infinity (2.5 -> 3, -2.5 -> -2), where roundi takes it away from zero. Unwired is 0.
+			var input := evaluate_float_input(node_id, StoryFlowHandles.IN_FLOAT, 0.0)
+			var whole := floorf(input)
+			result = int(whole) + (1 if input - whole >= 0.5 else 0)
 
 		StoryFlowTypes.NodeType.STRING_TO_INT:
 			var input := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, _get_data_string(data, "value"))
