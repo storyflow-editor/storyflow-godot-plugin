@@ -16,6 +16,9 @@ extends SceneTree
 ##       Equal Bool node itself, as it does a Not and every other boolean, not only their inputs.
 ##   M4  The same holds for writes and resets a game makes in the middle of a pass, here from a
 ##       background image change: through the component or the manager, to variables or characters.
+##   M5  A For Each Bool element answers its own value on every iteration wherever a boolean is
+##       read: a Branch on it or on a Not, an And or an Or over it, and an option condition on it
+##       or on a Not over it, with or without a write earlier in the body.
 ##
 ## Graphs are written in the exported JSON dialect and go through the importer.
 
@@ -41,6 +44,8 @@ func _initialize() -> void:
 	_test_branches_after_writes()
 	_test_chain_walk_refreshes()
 	_test_host_writes_in_a_pass()
+	for rollback in [false, true]:
+		_test_for_each_bool_element(rollback)
 	print("Boolean memo: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -179,6 +184,48 @@ func _test_host_writes_in_a_pass() -> void:
 
 
 # =============================================================================
+# M5. A For Each Bool element in a boolean read
+# =============================================================================
+
+func _test_for_each_bool_element(rollback: bool) -> void:
+	var mode := "rollback on" if rollback else "rollback off"
+	var globals := {"globals": [_variable("log", "integer", [], {"isArray": true})], "rollback": rollback}
+	for write in [false, true]:
+		var when := "after a write in the body" if write else "with no write in the body"
+		# main: For Each Bool over (true, false, true) -> [Set Int(Scratch = 1)] -> Branch(cond):
+		# true -> Add To Array(Log, 1), false -> Add To Array(Log, 0). Completed -> line Done.
+		for case in [["the element", null, "", [1, 0, 1]], ["a Not over the element", _node("op", "notBool"), "boolean-", [0, 1, 0]],
+				["an And over the element", _node("op", "andBool", {"value2": true}), "boolean-1", [1, 0, 1]],
+				["an Or over the element", _node("op", "orBool", {"value2": false}), "boolean-1", [1, 0, 1]]]:
+			var main := _script(
+				_bool_loop(write, case[1]) + [_node("check", "branch"), _node("logArray", "getIntArray", {"variable": "log", "isGlobal": true}),
+					_node("one", "addToIntArray", {"value": 1}), _node("zero", "addToIntArray", {"value": 0})],
+				_bool_loop_edges(write, case[1], case[2], "check", "boolean-condition") + [_flow("check", "true", "one"), _flow("check", "false", "zero"),
+					_data("logArray", "integer-array-", "one", "integer-array-2"), _data("logArray", "integer-array-", "zero", "integer-array-2")],
+				_bool_loop_variables())
+			var component = _start(main, globals)
+			_expect("M5 %s: a Branch on %s %s reads it on every iteration" % [mode, case[0], when], [_line_id(component), _log(), errors], ["Done", case[3], []])
+			_dispose(component)
+
+		# main: For Each Bool over (true, false, true) -> [Set Int(Scratch = 1)] -> line Pick with
+		# options Shown, on condition cond, and Next. Next -> Set Int(Step = 1), the end of the body.
+		# Completed -> line Done.
+		for case in [["the element", null, "", [["shown", "next"], ["next"], ["shown", "next"]]],
+				["a Not over the element", _node("op", "notBool"), "boolean-", [["next"], ["shown", "next"], ["next"]]]]:
+			var main := _script(
+				_bool_loop(write, case[1]) + [_line("Pick", ["shown", "next"]), _node("step", "setInt", {"variable": "step", "value": 1})],
+				_bool_loop_edges(write, case[1], case[2], "Pick", "boolean-shown") + [_flow("Pick", "next", "step")],
+				_bool_loop_variables())
+			var component = _start(main, globals)
+			var offered := []
+			for entry in 3:
+				offered.append(_offered(component))
+				component.select_option("next")
+			_expect("M5 %s: an option on %s %s reads it on every iteration" % [mode, case[0], when], [offered, _line_id(component), errors], [case[3], "Done", []])
+			_dispose(component)
+
+
+# =============================================================================
 # Stories
 # =============================================================================
 
@@ -194,6 +241,37 @@ func _copy_story(case: Dictionary) -> Dictionary:
 	for i in steps.size():
 		edges.append(_flow(steps[i][0], steps[i][1], steps[i + 1][0] if i + 1 < steps.size() else "Done"))
 	return _script(nodes, edges, case.get("variables", []) + [_variable("copy", "boolean", true)])
+
+
+## The loop every M5 story walks: For Each Bool over the local Flags (true, false, true), with
+## Set Int(Scratch = 1) first in its body when `write`, and `op`, when given, over its element.
+## Completed -> line Done.
+func _bool_loop(write: bool, op) -> Array:
+	var nodes := [_node("flags", "getBoolArray", {"variable": "flags"}), _node("loop", "forEachBoolLoop"), _line("Done")]
+	if write:
+		nodes.append(_node("scratch", "setInt", {"variable": "scratch", "value": 1}))
+	if op:
+		nodes.append(op)
+	return nodes
+
+
+## The wires of [method _bool_loop]: the loop body runs into `target`, and the element, through
+## `op` when given, feeds `target`'s input `target_input`.
+func _bool_loop_edges(write: bool, op, op_input: String, target: String, target_input: String) -> Array:
+	var edges := [_flow("0", "", "loop"), _data("flags", "boolean-array-", "loop", "boolean-array-array"), _flow("loop", "completed", "Done")]
+	if write:
+		edges += [_flow("loop", "loopBody", "scratch"), _flow("scratch", "1", target)]
+	else:
+		edges.append(_flow("loop", "loopBody", target))
+	if op:
+		edges += [_data("loop", "boolean-element", "op", op_input), _data("op", "boolean-", target, target_input)]
+	else:
+		edges.append(_data("loop", "boolean-element", target, target_input))
+	return edges
+
+
+func _bool_loop_variables() -> Array:
+	return [_variable("flags", "boolean", [true, false, true], {"isArray": true}), _variable("scratch", "integer", 0), _variable("step", "integer", 0)]
 
 
 ## characters.json with the hero, whose Brave starts as `brave` and whose Inventory holds a sword.
@@ -223,8 +301,11 @@ func _node(id: String, type: String, fields: Dictionary = {}) -> Dictionary:
 	return node
 
 
-func _line(id: String) -> Dictionary:
-	return _node(id, "dialogue", {"text": id, "choices": []})
+func _line(id: String, choices: Array = []) -> Dictionary:
+	var listed := []
+	for choice in choices:
+		listed.append({"id": choice, "text": choice})
+	return _node(id, "dialogue", {"text": id, "choices": listed})
 
 
 func _variable(id: String, type: String, value, extra: Dictionary = {}) -> Dictionary:
@@ -247,13 +328,14 @@ func _data(source: String, output: String, target: String, input: String) -> Dic
 # Harness
 # =============================================================================
 
-## Import the story as the editor sends it, with the globals and the hero from `case`, and start
-## it. `on_background` runs whenever the story changes the background image.
+## Import the story as the editor sends it, with the globals, the hero and the rollback setting
+## from `case`, and start it. `on_background` runs whenever the story changes the background image.
 func _start(main: Dictionary, case: Dictionary = {}, on_background := Callable()):
 	var globals := {}
 	for variable in case.get("globals", []):
 		globals[variable.id] = variable
 	var payload := {"version": "1.0", "startupScript": "main.json", "scripts": {"main.json": main},
+		"metadata": {"dialogueRollback": {"version": 1, "enabled": case.get("rollback", false), "historyLimit": 100}},
 		"globalVariables": globals, "characters": _characters(case.get("brave", true))}
 	var project = Importer.new().import_project_from_json(JSON.parse_string(JSON.stringify(payload)))
 	manager.set_project(project)
@@ -282,3 +364,20 @@ func _line_id(component) -> String:
 
 func _copy(component) -> bool:
 	return component._context.local_variables["copy"].value.get_bool()
+
+
+func _log() -> Array:
+	var logged := []
+	for element in manager.get_global_variables()["log"].value.get_array():
+		logged.append(element.get_int())
+	return logged
+
+
+## The ids of the options on screen.
+func _offered(component) -> Array:
+	var ids := []
+	var dialogue = component.get_current_dialogue()
+	if dialogue:
+		for option in dialogue.options:
+			ids.append(option.id)
+	return ids

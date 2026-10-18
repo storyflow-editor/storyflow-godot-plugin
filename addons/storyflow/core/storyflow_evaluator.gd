@@ -1891,6 +1891,12 @@ func process_boolean_chain(node_id: String) -> void:
 			# the evaluation cache at the start of every iteration.
 			pass
 
+		StoryFlowTypes.NodeType.FOR_EACH_BOOL_LOOP:
+			# The node's cached_output IS the live loop element, stamped by the loop
+			# handler on every iteration. The default arm's clear would blank it and
+			# the read after it would answer false, so there is nothing to refresh.
+			pass
+
 		_:
 			# For all other boolean-producing types (comparisons, array contains,
 			# type conversions, etc.), clear cached output first to force fresh
