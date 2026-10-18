@@ -2829,7 +2829,12 @@ func _handle_switch_on_enum(node: Dictionary) -> void:
 			enum_value = val.get_string("")
 
 	var source_handle := StoryFlowHandles.source(node["id"], enum_value)
-	_process_next_node(source_handle)
+	# An unconnected output at the end of a ForEach body is a finished iteration: _process_next_node
+	# continues the loop. Anywhere else the walk stops here, and the editor warns.
+	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty() or not _context.loop_stack.is_empty():
+		_process_next_node(source_handle)
+	else:
+		push_warning("StoryFlow: switchOnEnum node %s has no output connected for enum value '%s'" % [node["id"], enum_value])
 
 
 func _handle_switch_on_enum_value(node: Dictionary) -> void:
