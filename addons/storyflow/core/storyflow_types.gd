@@ -678,8 +678,8 @@ static func is_logic_node(node_type: NodeType) -> bool:
 ##    (clearing it blanks the loop-element pin mid-iteration).
 ##  - getCharacterVar / setCharacterVar, runScript, the .sfd accessors, getMapValue / hasMapKey:
 ##    each answers booleans through evaluate_boolean_from_node, but their cached_output doubles
-##    as a TYPED output pin carrying arrays and maps, and the last three are excluded from the
-##    memo on the read side anyway.
+##    as a TYPED output pin carrying arrays and maps, and that function never memoizes any of
+##    them anyway.
 ##  - every array-op node (addTo/removeFrom/clear/setElement): not boolean producers at all, and
 ##    their cached_output is the op's result pin.
 ##

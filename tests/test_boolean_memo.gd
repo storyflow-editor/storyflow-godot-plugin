@@ -19,6 +19,9 @@ extends SceneTree
 ##   M5  A For Each Bool element answers its own value on every iteration wherever a boolean is
 ##       read: a Branch on it or on a Not, an And or an Or over it, and an option condition on it
 ##       or on a Not over it, with or without a write earlier in the body.
+##   M6  Each boolean output of a node answers its own value, however the reads interleave: a Run
+##       Script's two outputs read in either order and through an And over both, and a Get Map
+##       Value's value and isValid.
 ##
 ## Graphs are written in the exported JSON dialect and go through the importer.
 
@@ -46,6 +49,7 @@ func _initialize() -> void:
 	_test_host_writes_in_a_pass()
 	for rollback in [false, true]:
 		_test_for_each_bool_element(rollback)
+	_test_outputs_of_one_node()
 	print("Boolean memo: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -226,6 +230,49 @@ func _test_for_each_bool_element(rollback: bool) -> void:
 
 
 # =============================================================================
+# M6. The boolean outputs of one node
+# =============================================================================
+
+func _test_outputs_of_one_node() -> void:
+	# main: Run Script(sub) -> Set Bool(First = one output) -> Set Bool(Second = the other) ->
+	# Set Bool(Both = And(A, B)) -> line Done. sub: Start -> End, with outputs A = true and B = false.
+	var sub := _script([_node("subEnd", "end")], [_flow("0", "", "subEnd")],
+		[_variable("A", "boolean", true, {"isOutput": true}), _variable("B", "boolean", false, {"isOutput": true})])
+	for order in [["a", "b"], ["b", "a"]]:
+		var main := _script(
+			[_node("call", "runScript", {"script": "sub.json", "scriptInterface": {"outputs": [
+					{"id": "a", "name": "A", "type": "boolean"}, {"id": "b", "name": "B", "type": "boolean"}]}}),
+				_node("first", "setBool", {"variable": "first"}), _node("second", "setBool", {"variable": "second"}),
+				_node("both", "andBool"), _node("setBoth", "setBool", {"variable": "both"}), _line("Done")],
+			[_flow("0", "", "call"), _flow("call", "output", "first"), _flow("first", "1", "second"), _flow("second", "1", "setBoth"),
+				_flow("setBoth", "1", "Done"), _data("call", "boolean-out-" + order[0], "first", "boolean-2"),
+				_data("call", "boolean-out-" + order[1], "second", "boolean-2"), _data("call", "boolean-out-a", "both", "boolean-1"),
+				_data("call", "boolean-out-b", "both", "boolean-2"), _data("both", "boolean-", "setBoth", "boolean-2")],
+			[_variable("first", "boolean", order[0] != "a"), _variable("second", "boolean", order[1] != "a"), _variable("both", "boolean", true)])
+		var component = _start(main, {"scripts": {"sub.json": sub}})
+		_expect("M6 a Run Script's outputs read %s then %s each answer their own value" % [order[0].to_upper(), order[1].to_upper()],
+			[_line_id(component), _local(component, "first"), _local(component, "second"), _local(component, "both"), errors],
+			["Done", order[0] == "a", order[1] == "a", false, []])
+		_dispose(component)
+
+	# main: Set Bool(Value = Get Map Value(Bag, k).value) -> Set Bool(Valid = its isValid) -> line
+	# Done, with Bag holding k = false.
+	var main := _script(
+		[_node("bag", "getMap", {"variable": "bag", "keyType": "string", "valueType": "boolean"}),
+			_node("read", "getMapValue", {"keyType": "string", "valueType": "boolean", "key": "k"}),
+			_node("value", "setBool", {"variable": "value"}), _node("valid", "setBool", {"variable": "valid"}), _line("Done")],
+		[_flow("0", "", "value"), _flow("value", "1", "valid"), _flow("valid", "1", "Done"),
+			_data("bag", "map-string-boolean", "read", "map-string-boolean-1"),
+			_data("read", "boolean-value", "value", "boolean-2"), _data("read", "boolean-isValid", "valid", "boolean-2")],
+		[_variable("bag", "map", [{"key": "k", "value": false}], {"keyType": "string", "valueType": "boolean"}),
+			_variable("value", "boolean", true), _variable("valid", "boolean", false)])
+	var component = _start(main)
+	_expect("M6 a Get Map Value's value and isValid each answer their own value",
+		[_line_id(component), _local(component, "value"), _local(component, "valid"), errors], ["Done", false, true, []])
+	_dispose(component)
+
+
+# =============================================================================
 # Stories
 # =============================================================================
 
@@ -328,13 +375,16 @@ func _data(source: String, output: String, target: String, input: String) -> Dic
 # Harness
 # =============================================================================
 
-## Import the story as the editor sends it, with the globals, the hero and the rollback setting
-## from `case`, and start it. `on_background` runs whenever the story changes the background image.
+## Import the story as the editor sends it, with the globals, the hero, the rollback setting and
+## any other scripts from `case`, and start it. `on_background` runs whenever the story changes
+## the background image.
 func _start(main: Dictionary, case: Dictionary = {}, on_background := Callable()):
 	var globals := {}
 	for variable in case.get("globals", []):
 		globals[variable.id] = variable
-	var payload := {"version": "1.0", "startupScript": "main.json", "scripts": {"main.json": main},
+	var scripts := {"main.json": main}
+	scripts.merge(case.get("scripts", {}))
+	var payload := {"version": "1.0", "startupScript": "main.json", "scripts": scripts,
 		"metadata": {"dialogueRollback": {"version": 1, "enabled": case.get("rollback", false), "historyLimit": 100}},
 		"globalVariables": globals, "characters": _characters(case.get("brave", true))}
 	var project = Importer.new().import_project_from_json(JSON.parse_string(JSON.stringify(payload)))
@@ -363,7 +413,11 @@ func _line_id(component) -> String:
 
 
 func _copy(component) -> bool:
-	return component._context.local_variables["copy"].value.get_bool()
+	return _local(component, "copy")
+
+
+func _local(component, id: String) -> bool:
+	return component._context.local_variables[id].value.get_bool()
 
 
 func _log() -> Array:

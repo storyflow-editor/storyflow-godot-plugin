@@ -122,9 +122,14 @@ func evaluate_boolean_from_node(node_id: String, source_handle: String = "") -> 
 		or node_type == StoryFlowTypes.NodeType.GET_CHARACTER_VAR \
 		or node_type == StoryFlowTypes.NodeType.SET_CHARACTER_VAR
 
-	# Check cache first (map + .sfd reads excluded — see the two flags above)
+	# A Run Script answers a different boolean on each of its outputs, and the memo is one slot
+	# per node, so its reads are never memoized either: one output would answer for the next.
+	# (A Get Map Value's value and isValid are the other such pair, unmemoized as a map read.)
+	var is_per_output_read := node_type == StoryFlowTypes.NodeType.RUN_SCRIPT
+
+	# Check cache first (map, .sfd and per-output reads excluded — see the three flags above)
 	var node_state := _context.get_node_state(node_id)
-	if not is_map_read and not is_live_variable_read and node_state.cached_output != null:
+	if not is_map_read and not is_live_variable_read and not is_per_output_read and node_state.cached_output != null:
 		var cached: StoryFlowVariant = node_state.cached_output
 		if cached.type == StoryFlowTypes.VariableType.BOOLEAN:
 			_context.evaluation_depth -= 1
@@ -351,7 +356,7 @@ func evaluate_boolean_from_node(node_id: String, source_handle: String = "") -> 
 
 	# A failed read's display fallback is not a resolved value. Reevaluate it on the next
 	# pull so a Data Asset Set observes the failure instead of accepting a cached false.
-	if not is_map_read and not is_live_variable_read and failures_before == _context.resolution_failures:
+	if not is_map_read and not is_live_variable_read and not is_per_output_read and failures_before == _context.resolution_failures:
 		node_state.cached_output = StoryFlowVariant.from_bool(result)
 
 	# Trace the wire-name (type_string), not the SCREAMING enum key — the
