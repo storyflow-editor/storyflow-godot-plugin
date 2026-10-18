@@ -7,11 +7,14 @@ extends SceneTree
 ##   S2  Int to Enum and String to Enum wired into the pin map into the Switch's own value list.
 ##   S3  An output is taken for exactly its value: Act1 never leaves through the Act10 wire, even
 ##       with that wire listed first.
-##   S4  An unwired pin is the empty value, which takes no output, and neither does a value whose
+##   S4  With nothing on Default, an unwired pin takes no output, and neither does a value whose
 ##       output has nothing connected: the walk stops on the Switch.
-##   S5  In a For Each body a value whose output has nothing connected finishes the iteration, and
-##       the loop goes on to Completed.
+##   S5  In a For Each body a value with nothing connected to its output or to Default finishes the
+##       iteration, and the loop goes on to Completed.
 ##   S6  The importer keeps the type and the value list, and a node exported before it had a list.
+##   S7  A value with no wire of its own leaves through Default, "source-<id>-", and so does an
+##       unwired pin, whose empty value builds that handle. A value with a wire of its own takes it,
+##       even with the Default wire listed first.
 ##
 ## A loop body or a walk ending on the node also runs with the other tails in test_loop_parity.gd
 ## and test_array_node_parity.gd. Graphs are written in the exported JSON dialect and go through
@@ -44,6 +47,7 @@ func _initialize() -> void:
 	for rollback in [false, true]:
 		_test_loop_body(rollback)
 	_test_import()
+	_test_default()
 	print("Switch On Enum Value: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -185,6 +189,27 @@ func _test_import() -> void:
 
 
 # =============================================================================
+# S7. Default
+# =============================================================================
+
+func _test_default() -> void:
+	# main: Start -> Switch(Mood = Sad) listing Happy and Sad, Happy and Default connected.
+	var component = _start(_with_default(_switch_story(_enum_feed("mood", "Sad", MOODS), ["Happy"], MOODS)))
+	_expect("S7 a value with no wire of its own takes Default", [_line_id(component), errors], ["Default", []])
+	_dispose(component)
+
+	# main: Start -> Switch(Mood = Sad) with Happy, Sad and Default connected, the Default wire first.
+	component = _start(_with_default(_switch_story(_enum_feed("mood", "Sad", MOODS), MOODS, MOODS)))
+	_expect("S7 a value with a wire of its own takes it and not Default", [_line_id(component), errors], ["Sad", []])
+	_dispose(component)
+
+	# main: Start -> Switch with nothing on its pin, Happy, Sad and Default connected.
+	component = _start(_with_default(_switch_story({}, MOODS, MOODS)))
+	_expect("S7 an unwired pin takes Default", [_line_id(component), errors], ["Default", []])
+	_dispose(component)
+
+
+# =============================================================================
 # Stories
 # =============================================================================
 
@@ -198,6 +223,13 @@ func _switch_story(feed: Dictionary, outputs: Array, values: Array) -> Dictionar
 		nodes.append(_line(value))
 		edges.append(_flow("sw", value, value))
 	return _script(nodes, edges, feed.get("variables", []))
+
+
+## `story` with a line Default on the Switch's Default output, its wire listed before every other.
+func _with_default(story: Dictionary) -> Dictionary:
+	story.nodes["Default"] = _line("Default")
+	story.connections.push_front(_flow("sw", "", "Default"))
+	return story
 
 
 ## A Get Enum of the local variable `id` on the Switch's pin.

@@ -2838,10 +2838,13 @@ func _handle_switch_on_enum_value(node: Dictionary) -> void:
 	if _evaluator:
 		enum_value = _evaluator.evaluate_enum_input(node_id, StoryFlowHandles.IN_ENUM1, "")
 
-	# Connections are looked up by their exact handle, so "Act1" never leaves through "Act10" and an
-	# empty value matches no output. An unconnected output at the end of a ForEach body is a
+	# Connections are looked up by their exact handle, so "Act1" never leaves through "Act10". A value
+	# with no wire of its own leaves through Default, "source-<id>-", which is also the handle the
+	# empty value of an unwired pin builds. With neither connected, the end of a ForEach body is a
 	# finished iteration: _process_next_node continues the loop.
 	var source_handle := StoryFlowHandles.source(node_id, enum_value)
+	if _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
+		source_handle = StoryFlowHandles.source(node_id, StoryFlowHandles.OUT_DEFAULT)
 	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty() or not _context.loop_stack.is_empty():
 		_process_next_node(source_handle)
 	else:
