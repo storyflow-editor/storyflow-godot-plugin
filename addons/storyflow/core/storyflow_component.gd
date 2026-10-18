@@ -437,6 +437,8 @@ func select_option(option_id: String) -> void:
 	if not _context.is_waiting_for_input and _context.is_executing:
 		var node: Dictionary = _context.current_script.get_node(saved_dialogue_node_id)
 		if not node.is_empty() and node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+			# The line is shown again, so the flow count restarts as in _handle_dialogue
+			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
 			dialogue_updated.emit(_context.current_dialogue_state)
@@ -499,6 +501,7 @@ func advance_dialogue() -> void:
 	if not _context.is_waiting_for_input and _context.is_executing:
 		var node: Dictionary = _context.current_script.get_node(dialogue_node_id)
 		if not node.is_empty() and node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
 			dialogue_updated.emit(_context.current_dialogue_state)
@@ -2382,6 +2385,13 @@ func _handle_dialogue(node: Dictionary) -> void:
 	_context.entering_dialogue_via_edge = false
 	if is_fresh_entry:
 		_dialogue_entry_serial += 1
+
+	# A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way
+	# are never returned to, and a story that loops back through Run Flow (a menu's Back, a shop)
+	# piled them up until the 50-frame limit stopped it. That limit is for loops with no pause, so
+	# the count restarts at every line, here and where a dead end shows its line again. Exit flows
+	# push and pop in one step, and a caller's frames wait in its call frame.
+	_context.flow_call_stack.clear()
 
 	# Clear evaluation cache for fresh option visibility evaluation
 	if _evaluator:
