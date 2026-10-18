@@ -224,10 +224,11 @@ func clear_cached_outputs() -> void:
 	# loop refreshes must retain them; another execution replaces them and reset() clears them.
 
 
-## Drop ONLY the memoized derived booleans, leaving every other node output standing.
+## Drop ONLY the memoized booleans, leaving every other node output standing.
 ##
-## THE MID-CHAIN INVALIDATION. A .sfd write changes what an option condition should answer, so
-## the booleans computed above an accessor have to be recomputed - but clear_cached_outputs is
+## THE MID-CHAIN INVALIDATION, owed by every write: a variable, character variable or .sfd write
+## changes what the booleans computed above it should answer, so they have to be recomputed (the
+## reference runtime's clearNotBoolCache after each of its writes) - but clear_cached_outputs is
 ## indiscriminate, and mid-chain that is a bug rather than a cost. It nulls every cached_output
 ## there is, and two other things live in that field: an array forEach's current ELEMENT, and
 ## every array op's RESULT PIN. Both used to vanish when a .sfd Set ran anywhere earlier in the

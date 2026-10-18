@@ -111,6 +111,9 @@ var _data_asset_seed: Dictionary = {}
 ## splitting reads and writes into two divergent stores for the rest of the session. That is
 ## exactly the bug rebinding _global_variables caused before v1.2.3.
 var _data_asset_overlay: Dictionary = {}
+## Moves on every write to shared state: each .sfd write, each global variable write and each
+## reset of globals or characters. A running dialogue watches it (get_node_state) and drops its
+## memoized booleans when it moves, so a write made here reaches the conditions read after it.
 var _data_asset_revision: Array = [0]
 
 
@@ -189,6 +192,7 @@ func set_global_variable(var_id: String, value: StoryFlowVariant, owner = null) 
 	var guarded := _rollback_write_begin(owner)
 	if _global_variables.has(var_id):
 		_global_variables[var_id]["value"] = value
+		_data_asset_revision[0] += 1
 	if guarded:
 		end_rollback_mutation()
 
@@ -216,6 +220,7 @@ func _reset_global_variables_owned() -> void:
 		_global_variables.clear()
 		for var_id in fresh:
 			_global_variables[var_id] = fresh[var_id]
+		_data_asset_revision[0] += 1
 
 
 # =============================================================================
@@ -336,6 +341,7 @@ func _reset_runtime_characters_owned() -> void:
 		_character_id_bridge.clear()
 		for id in _project.character_id_index:
 			_character_id_bridge[id] = _project.character_id_index[id]
+		_data_asset_revision[0] += 1
 
 
 ## The P4 character id bridge, handed to a starting dialogue by reference. Never write into it.

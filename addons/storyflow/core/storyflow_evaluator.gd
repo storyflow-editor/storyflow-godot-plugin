@@ -1836,6 +1836,9 @@ func process_boolean_chain(node_id: String) -> void:
 				var source2_id: String = edge2.get("source", "")
 				if source2_id != "":
 					process_boolean_chain(source2_id)
+			# Then refresh the node itself, as every other arm does: its own memo may predate a write
+			node_state.cached_output = null
+			evaluate_boolean_from_node(node_id, "")
 
 		StoryFlowTypes.NodeType.BRANCH:
 			# Process the condition input

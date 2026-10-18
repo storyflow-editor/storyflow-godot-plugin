@@ -1005,6 +1005,10 @@ func _apply_character_variable(character_reference: String, variable_name: Strin
 			key = StoryFlowCharacter.resolve_character_key(mgr.get_character_id_bridge(), mgr.get_runtime_characters(), character_reference, mgr)
 		character = mgr.get_runtime_character(key)
 	var result := _apply_character_variable_owned(character, variable_name, value)
+	# A write that landed drops the memo as a node write does. A component never added to the tree
+	# has no context, and no memo to drop.
+	if result and _context != null:
+		_context.clear_boolean_memo()
 	if guarded:
 		scope.end_rollback_mutation()
 	return result
@@ -1936,6 +1940,7 @@ func reset_variables() -> void:
 	if _context.current_script:
 		_context.local_variables = StoryFlowVariant.deep_copy_variables(_context.current_script.variables)
 		_context.build_variable_name_index(_context.current_script.variables, false)
+		_context.clear_boolean_memo()
 	if guarded:
 		scope.end_rollback_mutation()
 
@@ -2286,10 +2291,6 @@ func _handle_end(node: Dictionary) -> void:
 			_context.node_runtime_states = frame.saved_node_runtime_states
 			# Caller expression memo predates callee writes; retained execution outputs stay intact.
 			_context.clear_boolean_memo()
-			for caller_node_id in _context.node_runtime_states:
-				var caller_node: Dictionary = _context.current_script.get_node(caller_node_id)
-				if caller_node.get("type") in [StoryFlowTypes.NodeType.GET_BOOL, StoryFlowTypes.NodeType.SET_BOOL]:
-					_context.node_runtime_states[caller_node_id].cached_output = null
 
 			# Map output values using the RunScript node's scriptOutputs.
 			# Edge handles use scriptInterface output IDs, not variable IDs.
@@ -3294,6 +3295,8 @@ func _update_connected_array_variable(node: Dictionary, array_handle_suffix: Str
 				if val is StoryFlowVariant:
 					val.set_array(new_array)
 					_sf_trace('VAR SET "%s.%s" global=true value=[%d elements]' % [char_path, var_name, new_array.size()])
+					# A character write skips _notify_variable_changed, so it drops the memo itself
+					_context.clear_boolean_memo()
 		return
 
 	# Handle local/global script variable arrays
@@ -3949,6 +3952,7 @@ func _handle_set_character_var(node: Dictionary) -> void:
 				# built-ins are never map-typed.
 				if char_val is StoryFlowVariant and char_var.get("type", -1) == StoryFlowTypes.VariableType.MAP:
 					char_val.set_map(snapshot) # fresh storage — never aliases the source
+					_context.clear_boolean_memo()
 					character_variable_changed.emit(character_path, variable_name, char_val)
 				else:
 					print_verbose("StoryFlow: SetCharacterVar map write skipped - variable '%s' on '%s' missing or not map-typed" % [variable_name, character_path])
@@ -4041,6 +4045,8 @@ func _handle_set_character_var(node: Dictionary) -> void:
 					print_verbose("StoryFlow: SetCharacterVar write skipped - variable '%s' on '%s' does not match the node's declared type" % [variable_name, character_path])
 
 	if mutated:
+		# The booleans memoized on the old value go first, as for a script variable
+		_context.clear_boolean_memo()
 		character_variable_changed.emit(character_path, variable_name, new_value)
 
 	_handle_set_node_end(node, StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_FLOW))
@@ -4611,6 +4617,10 @@ func _set_variable_from_result_owned(result: Dictionary, value: StoryFlowVariant
 # =============================================================================
 
 func _notify_variable_changed(variable: Dictionary, is_global: bool) -> void:
+	# Every variable write lands here, so here the booleans memoized on the old value are dropped,
+	# before the listeners and the re-render below read any of them
+	_context.clear_boolean_memo()
+
 	var info := StoryFlowVariableChangeInfo.new()
 	info.id = variable.get("id", variable.get("name", ""))
 	info.name = variable.get("name", "")
