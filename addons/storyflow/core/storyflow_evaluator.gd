@@ -1179,8 +1179,12 @@ func evaluate_enum_from_node(node_id: String, source_handle: String = "") -> Str
 	return result
 
 
+## As the editor converts: only a wired input converts, so unwired is "" whatever the node
+## carries. The index clamps into the list, and with no list there is nothing to convert into.
 func _evaluate_int_to_enum(node_id: String, data: Dictionary) -> String:
-	var int_val := evaluate_integer_input(node_id, StoryFlowHandles.IN_INTEGER, _get_data_int(data, "value", 0))
+	if _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_INTEGER).is_empty():
+		return ""
+	var int_val := evaluate_integer_input(node_id, StoryFlowHandles.IN_INTEGER, 0)
 	var enum_values := _resolve_conversion_enum_values(node_id, data)
 	if enum_values.is_empty():
 		return ""
@@ -1188,8 +1192,12 @@ func _evaluate_int_to_enum(node_id: String, data: Dictionary) -> String:
 	return str(enum_values[clamped_index])
 
 
+## As the editor converts: unwired is "", a wired string matching a value passes through, and
+## any other gives the list's first value.
 func _evaluate_string_to_enum(node_id: String, data: Dictionary) -> String:
-	var str_val := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, _get_data_string(data, "value"))
+	if _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_STRING).is_empty():
+		return ""
+	var str_val := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, "")
 	var enum_values := _resolve_conversion_enum_values(node_id, data)
 	if enum_values.has(str_val):
 		return str_val

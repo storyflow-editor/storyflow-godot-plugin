@@ -113,15 +113,22 @@ func test_enum_metadata_does_not_fail_value_resolution(mgr):
 		{"id":"rank","name":"Rank","type":"enum","enumValues":["Old","Ready"],"value":"Old"}
 	]}}})
 	for scenario in ["intToEnum","stringToEnum","missingGetter"]:
-		var source=G.node("CONV",T.NodeType.INT_TO_ENUM,"intToEnum",{"value":1})
+		# The converters take their input over a wire, as the editor runs them: unwired they give "".
+		var source=G.node("CONV",T.NodeType.INT_TO_ENUM,"intToEnum",{})
+		var feed=[G.node("IN",T.NodeType.GET_INT,"getInt",{"variable":"index"}),G.data_wire("IN","integer","CONV","integer-")]
 		if scenario=="stringToEnum":
-			source=G.node("CONV",T.NodeType.STRING_TO_ENUM,"stringToEnum",{"value":"Ready"})
+			source=G.node("CONV",T.NodeType.STRING_TO_ENUM,"stringToEnum",{})
+			feed=[G.node("IN",T.NodeType.GET_STRING,"getString",{"variable":"text"}),G.data_wire("IN","string","CONV","string-")]
 		elif scenario=="missingGetter":
 			source=G.node("CONV",T.NodeType.GET_ENUM,"getEnum",{"variable":"removed"})
+			feed=[]
 		var nodes={"0":G.start(),"D":G.dialogue("D"),"P":G.pill("P","asset"),"CONV":source,"BAD":G.node("BAD",T.NodeType.SET_ENUM,"setEnum",{"variable":"removed"}),"GOOD":G.node("GOOD",T.NodeType.SET_ENUM,"setEnum",{"variable":"enumvar"}),"W":G.setter("W",{"variableId":"rank","variableType":"enum"})}
+		if not feed.is_empty():
+			nodes.IN=feed[0]
 		# Neither enum consumer executes. Their metadata supplies the converter's options.
-		var edges=[G.exec("0","D"),G.exec_flow("W","D"),G.pill_wire("P","W"),G.data_wire("CONV","enum","BAD","enum-2"),G.data_wire("CONV","enum","GOOD","enum-2"),G.data_wire("CONV","enum","W","enum-2")]
-		var script=G.build("enum-metadata.json",nodes,edges,{"enumvar":{"id":"enumvar","name":"EnumVar","type":T.VariableType.ENUM,"enum_values":["Old","Ready"],"value":V.from_enum("Old")}})
+		var edges=[G.exec("0","D"),G.exec_flow("W","D"),G.pill_wire("P","W"),G.data_wire("CONV","enum","BAD","enum-2"),G.data_wire("CONV","enum","GOOD","enum-2"),G.data_wire("CONV","enum","W","enum-2")]+feed.slice(1)
+		var script=G.build("enum-metadata.json",nodes,edges,{"enumvar":{"id":"enumvar","name":"EnumVar","type":T.VariableType.ENUM,"enum_values":["Old","Ready"],"value":V.from_enum("Old")},
+			"index":{"id":"index","name":"Index","type":T.VariableType.INTEGER,"value":V.from_int(1)},"text":{"id":"text","name":"Text","type":T.VariableType.STRING,"value":V.from_string("Ready")}})
 		project.scripts["enum-metadata.json"]=script
 		mgr.set_project(project)
 		var component=C.new()
