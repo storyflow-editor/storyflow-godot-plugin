@@ -43,6 +43,17 @@ var _published_targets: Dictionary = {}
 ## Destination root of the current import, never removed by the duplicate cleanup.
 var _output_root: String = ""
 
+## Images used in place by the current import, build-relative path -> res:// path.
+## When the StoryFlow Editor project sits inside the Godot project, its content
+## folder is already under res://, so the story uses those files instead of
+## copies. Recorded in the import metadata so a launched game, which reloads the
+## output directory, resolves them too.
+var _in_place_images: Dictionary = {}
+
+## Output paths an older import may have copied an in-place image to. Removed
+## once the import finishes, unless this import published something there.
+var _in_place_stale_copies: Array[String] = []
+
 # =============================================================================
 # Public API
 # =============================================================================
@@ -62,6 +73,11 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	_copied_sources.clear()
 	_published_targets.clear()
 	_output_root = output_dir
+	_in_place_images.clear()
+	_in_place_stale_copies.clear()
+	# A reload of the output directory reads the in-place images the sync recorded.
+	if _as_dir_prefix(build_dir) == _as_dir_prefix(output_dir):
+		_in_place_images = _read_in_place_images(output_dir)
 
 	# Read project.storyflow (or project.json for backwards compat)
 	var project_file := build_dir.path_join("project.storyflow")
@@ -297,6 +313,8 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	_publish_project_file(project_file, build_dir, output_dir)
 	if norm_build != norm_output:
 		_copy_directory_recursive(build_dir, output_dir)
+		for stale_copy in _in_place_stale_copies:
+			_remove_redundant_copy(stale_copy)
 		# Reconcile this owned optional sidecar only in a previously imported output.
 		# Never remove user files or delete through two spellings of the same directory.
 		var source_directory := ProjectSettings.globalize_path(build_dir).simplify_path()
@@ -317,12 +335,23 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 			"output_dir": output_dir,
 			"imported_at": Time.get_datetime_string_from_system(),
 			"script_paths": Array(project.get_all_script_paths()),
+			"in_place_images": _in_place_images,
 		}
 		if write_import_meta(output_dir, meta) != OK:
 			_error_count += 1
 
 	print("StoryFlow: Successfully imported project with %d scripts" % project.scripts.size())
 	return project
+
+
+## True when [param source_file] is a StoryFlow Editor project's own project
+## file rather than an exported build. A project kept inside the Godot project
+## has one at its root, next to content/, and nothing to import there: the
+## export it syncs from is the build folder, which always holds project.json.
+static func is_editor_project_file(source_file: String) -> bool:
+	var dir := source_file.get_base_dir()
+	return DirAccess.dir_exists_absolute(dir.path_join("content")) \
+		and not FileAccess.file_exists(dir.path_join("project.json"))
 
 
 ## Publish the project file this import parsed into the output directory under
@@ -1534,6 +1563,9 @@ func _import_media_assets(
 		var filename := source_path.get_file()
 		var target_path := target_dir.path_join(filename)
 
+		if asset_type == "image" and _use_image_in_place(build_dir, asset_id, asset_path, source_path, target_path, out_resolved):
+			continue
+
 		# Check source exists
 		if not FileAccess.file_exists(source_path):
 			# Fallback: asset may already exist in output from a previous full sync
@@ -1599,6 +1631,125 @@ func _import_media_assets(
 			push_warning("StoryFlow: Could not load resource %s" % target_path)
 
 		print("StoryFlow: Imported media %s -> %s" % [asset_path, target_path])
+
+
+## Use an image from the StoryFlow Editor project's content folder when that
+## folder is inside the Godot project. Returns true when [param out_resolved]
+## got the image this way, false when the caller should copy it as before.
+##
+## On a sync the build directory holds the exported copy: the content file is
+## used only when it holds exactly those bytes, because the build is what the
+## story was exported with. On a reload of the output directory the build copy
+## is gone and the path recorded by the sync is used.
+func _use_image_in_place(
+	build_dir: String,
+	asset_id: String,
+	asset_path: String,
+	source_path: String,
+	target_path: String,
+	out_resolved: Dictionary,
+) -> bool:
+	var in_place_path := ""
+	if _as_dir_prefix(build_dir) == _as_dir_prefix(_output_root):
+		in_place_path = str(_in_place_images.get(asset_path, ""))
+	else:
+		in_place_path = _find_in_place_image(build_dir, asset_path)
+		if in_place_path.is_empty() or not _is_up_to_date(source_path, in_place_path):
+			return false
+		_in_place_images[asset_path] = in_place_path
+		# The blanket copy must neither copy the build's version into the output
+		# directory nor keep one an older import left there.
+		_copied_sources[source_path.simplify_path()] = true
+		_in_place_stale_copies.append(target_path)
+
+	if in_place_path.is_empty():
+		return false
+
+	# Direct read first, as for copied media, so an edited file is never hidden
+	# behind Godot's import cache. An exported game packs only the imported
+	# texture, which only ResourceLoader reaches.
+	var resource: Resource = _load_image_direct(in_place_path)
+	if resource == null and ResourceLoader.exists(in_place_path):
+		resource = ResourceLoader.load(in_place_path)
+	if resource == null:
+		push_warning("StoryFlow: Could not load image %s" % in_place_path)
+		return false
+
+	out_resolved[asset_id] = resource
+	print("StoryFlow: Using image in place %s -> %s" % [asset_path, in_place_path])
+	return true
+
+
+## The res:// path of an exported image's original in the StoryFlow Editor
+## project's content folder, or an empty string when there is none to use.
+##
+## The export writes the build next to content/ and lowercases asset paths, so
+## each segment is matched against the folder as it is really spelled. The file
+## must be inside the Godot project, and outside any folder holding .gdignore,
+## which Godot neither imports nor exports.
+func _find_in_place_image(build_dir: String, asset_path: String) -> String:
+	var project_dir := ProjectSettings.globalize_path(build_dir).replace("\\", "/").simplify_path().get_base_dir()
+	var content_dir := project_dir.path_join("content")
+	if not DirAccess.dir_exists_absolute(content_dir):
+		return ""
+
+	var segments := asset_path.replace("\\", "/").split("/", false)
+	if segments.is_empty():
+		return ""
+	var current := content_dir
+	for segment in segments:
+		if segment == "." or segment == "..":
+			return ""
+		var entry := _find_entry(current, segment)
+		if entry.is_empty():
+			return ""
+		current = current.path_join(entry)
+	if not FileAccess.file_exists(current):
+		return ""
+
+	var local := ProjectSettings.localize_path(current)
+	if not local.begins_with("res://"):
+		return ""
+	var folder := local.get_base_dir()
+	while folder.begins_with("res://"):
+		if FileAccess.file_exists(folder.path_join(".gdignore")):
+			return ""
+		if folder == "res://":
+			break
+		folder = folder.get_base_dir()
+	return local
+
+
+## The entry of [param dir_path] named [param name], exact spelling first and
+## then ignoring case. Empty when there is none.
+static func _find_entry(dir_path: String, name: String) -> String:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return ""
+	var folded := ""
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		if entry == name:
+			dir.list_dir_end()
+			return entry
+		if folded.is_empty() and entry.to_lower() == name.to_lower():
+			folded = entry
+		entry = dir.get_next()
+	dir.list_dir_end()
+	return folded
+
+
+## The in-place images a sync recorded in the output directory's metadata.
+static func _read_in_place_images(output_dir: String) -> Dictionary:
+	var meta_path := output_dir.path_join(IMPORT_META_FILENAME)
+	if not FileAccess.file_exists(meta_path):
+		return {}
+	var meta = JSON.parse_string(FileAccess.get_file_as_string(meta_path))
+	if not meta is Dictionary:
+		return {}
+	var recorded = meta.get("in_place_images", {})
+	return recorded if recorded is Dictionary else {}
 
 
 ## Load a media file through Godot's import remap. In exported games the raw
