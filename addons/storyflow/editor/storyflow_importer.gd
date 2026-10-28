@@ -50,6 +50,10 @@ var _output_root: String = ""
 ## output directory, resolves them too.
 var _in_place_images: Dictionary = {}
 
+## The in-place images the previous import recorded, kept for a data-only sync,
+## whose build carries no media to compare against.
+var _previous_in_place_images: Dictionary = {}
+
 ## Output paths an older import may have copied an in-place image to. Removed
 ## once the import finishes, unless this import published something there.
 var _in_place_stale_copies: Array[String] = []
@@ -75,9 +79,10 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	_output_root = output_dir
 	_in_place_images.clear()
 	_in_place_stale_copies.clear()
+	_previous_in_place_images = _read_in_place_images(output_dir)
 	# A reload of the output directory reads the in-place images the sync recorded.
 	if _as_dir_prefix(build_dir) == _as_dir_prefix(output_dir):
-		_in_place_images = _read_in_place_images(output_dir)
+		_in_place_images = _previous_in_place_images.duplicate()
 
 	# Read project.storyflow (or project.json for backwards compat)
 	var project_file := build_dir.path_join("project.storyflow")
@@ -335,8 +340,9 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 			"output_dir": output_dir,
 			"imported_at": Time.get_datetime_string_from_system(),
 			"script_paths": Array(project.get_all_script_paths()),
-			"in_place_images": _in_place_images,
 		}
+		if not _in_place_images.is_empty():
+			meta["in_place_images"] = _in_place_images
 		if write_import_meta(output_dir, meta) != OK:
 			_error_count += 1
 
@@ -350,7 +356,7 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 ## export it syncs from is the build folder, which always holds project.json.
 static func is_editor_project_file(source_file: String) -> bool:
 	var dir := source_file.get_base_dir()
-	return DirAccess.dir_exists_absolute(dir.path_join("content")) \
+	return not _find_entry(dir, "content").is_empty() \
 		and not FileAccess.file_exists(dir.path_join("project.json"))
 
 
@@ -1582,6 +1588,9 @@ func _import_media_assets(
 					out_resolved[asset_id] = resource
 				else:
 					out_resolved[asset_id] = target_path
+				# Still in use, so the clean-up of in-place images must keep it.
+				_published_targets[target_path.simplify_path()] = true
+				_published_targets[target_path.simplify_path().to_lower()] = true
 				continue
 			# Exported games pack only Godot's imported versions of media (no raw
 			# bytes for FileAccess); those are reachable solely through the
@@ -1640,7 +1649,9 @@ func _import_media_assets(
 ## On a sync the build directory holds the exported copy: the content file is
 ## used only when it holds exactly those bytes, because the build is what the
 ## story was exported with. On a reload of the output directory the build copy
-## is gone and the path recorded by the sync is used.
+## is gone and the path recorded by the sync is used, and so it is on a
+## data-only sync, which exports no media and keeps what the last full sync
+## published.
 func _use_image_in_place(
 	build_dir: String,
 	asset_id: String,
@@ -1649,19 +1660,17 @@ func _use_image_in_place(
 	target_path: String,
 	out_resolved: Dictionary,
 ) -> bool:
+	var reload := _as_dir_prefix(build_dir) == _as_dir_prefix(_output_root)
+	var data_only := not reload and not FileAccess.file_exists(source_path)
 	var in_place_path := ""
-	if _as_dir_prefix(build_dir) == _as_dir_prefix(_output_root):
+	if reload:
 		in_place_path = str(_in_place_images.get(asset_path, ""))
+	elif data_only:
+		in_place_path = str(_previous_in_place_images.get(asset_path, ""))
 	else:
 		in_place_path = _find_in_place_image(build_dir, asset_path)
-		if in_place_path.is_empty() or not _is_up_to_date(source_path, in_place_path):
-			return false
-		_in_place_images[asset_path] = in_place_path
-		# The blanket copy must neither copy the build's version into the output
-		# directory nor keep one an older import left there.
-		_copied_sources[source_path.simplify_path()] = true
-		_in_place_stale_copies.append(target_path)
-
+		if not in_place_path.is_empty() and not _is_up_to_date(source_path, in_place_path):
+			in_place_path = ""
 	if in_place_path.is_empty():
 		return false
 
@@ -1674,6 +1683,20 @@ func _use_image_in_place(
 	if resource == null:
 		push_warning("StoryFlow: Could not load image %s" % in_place_path)
 		return false
+
+	# Recorded only once it loads, so a path that has gone away (the project was
+	# moved out of res://) is never carried into the next import.
+	if not reload:
+		_in_place_images[asset_path] = in_place_path
+		# In use, so no clean-up may delete it, whichever spelling reaches it.
+		for spelling in [in_place_path, ProjectSettings.globalize_path(in_place_path)]:
+			_published_targets[spelling.simplify_path()] = true
+			_published_targets[spelling.simplify_path().to_lower()] = true
+	if not reload and not data_only:
+		# The blanket copy must neither copy the build's version into the output
+		# directory nor keep one an older import left there.
+		_copied_sources[source_path.simplify_path()] = true
+		_in_place_stale_copies.append(target_path)
 
 	out_resolved[asset_id] = resource
 	print("StoryFlow: Using image in place %s -> %s" % [asset_path, in_place_path])
@@ -1689,14 +1712,15 @@ func _use_image_in_place(
 ## which Godot neither imports nor exports.
 func _find_in_place_image(build_dir: String, asset_path: String) -> String:
 	var project_dir := ProjectSettings.globalize_path(build_dir).replace("\\", "/").simplify_path().get_base_dir()
-	var content_dir := project_dir.path_join("content")
-	if not DirAccess.dir_exists_absolute(content_dir):
+	# The editor accepts the content folder in any letter case.
+	var content_name := _find_entry(project_dir, "content")
+	if content_name.is_empty():
 		return ""
 
 	var segments := asset_path.replace("\\", "/").split("/", false)
 	if segments.is_empty():
 		return ""
-	var current := content_dir
+	var current := project_dir.path_join(content_name)
 	for segment in segments:
 		if segment == "." or segment == "..":
 			return ""
@@ -1707,8 +1731,8 @@ func _find_in_place_image(build_dir: String, asset_path: String) -> String:
 	if not FileAccess.file_exists(current):
 		return ""
 
-	var local := ProjectSettings.localize_path(current)
-	if not local.begins_with("res://"):
+	var local := _localize_inside_project(current)
+	if local.is_empty():
 		return ""
 	var folder := local.get_base_dir()
 	while folder.begins_with("res://"):
@@ -1718,6 +1742,32 @@ func _find_in_place_image(build_dir: String, asset_path: String) -> String:
 			break
 		folder = folder.get_base_dir()
 	return local
+
+
+## The res:// path of an absolute [param path] inside the Godot project, or an
+## empty string when it is outside. The editor and Godot can spell the same
+## Windows folder in different letter case (a drive letter, most often), so
+## there the comparison ignores case.
+##
+## The folders are then respelled as they really are on disk: an exported game
+## looks files up by exact name, so a path that only Windows would open is no use.
+static func _localize_inside_project(path: String) -> String:
+	var local := ProjectSettings.localize_path(path)
+	if not local.begins_with("res://"):
+		if OS.get_name() != "Windows":
+			return ""
+		var root := _as_dir_prefix(ProjectSettings.globalize_path("res://"))
+		if not path.to_lower().begins_with(root.to_lower()):
+			return ""
+		local = "res://" + path.substr(root.length())
+
+	var spelled := "res://"
+	for segment in local.trim_prefix("res://").split("/", false):
+		var entry := _find_entry(spelled, segment)
+		if entry.is_empty():
+			return ""
+		spelled = spelled.path_join(entry)
+	return spelled
 
 
 ## The entry of [param dir_path] named [param name], exact spelling first and

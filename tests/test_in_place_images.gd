@@ -38,6 +38,13 @@ func _initialize() -> void:
 	_test_reload_resolves_the_in_place_image()
 	_test_an_edited_image_comes_through()
 	_test_copies_left_by_an_older_sync_are_removed()
+	_test_data_only_sync_keeps_the_in_place_image()
+	_test_content_folder_in_any_letter_case()
+	_test_build_path_in_other_letter_case_on_windows()
+	_test_data_only_sync_after_moving_out_records_nothing()
+	_test_folder_spelling_is_taken_from_disk_on_windows()
+	_test_a_copy_another_image_falls_back_to_is_kept()
+	_test_output_over_the_content_folder_keeps_the_original()
 	_test_project_outside_the_godot_project_still_copies()
 	_test_image_that_differs_from_the_build_is_copied()
 	_test_ignored_folder_is_copied()
@@ -128,6 +135,115 @@ func _test_copies_left_by_an_older_sync_are_removed() -> void:
 	_check("the story uses the content file, not the stale copy", _pixel(_main_asset(project, "pic")) == Color.RED)
 
 
+## "Sync data only" exports no media, so the build has nothing to compare with.
+## The image the last full sync used in place must stay in use, and recorded.
+func _test_data_only_sync_keeps_the_in_place_image() -> void:
+	var root := _inside("data_only")
+	_write_project(root, Color.RED)
+	var out := root.path_join("out")
+	ImporterScript.new().import_project(root.path_join("sf/build"), out)
+
+	DirAccess.remove_absolute(root.path_join("sf/build").path_join(BUILD_IMAGE))
+	var importer := ImporterScript.new()
+	var project := importer.import_project(root.path_join("sf/build"), out)
+	_check("a data-only sync reports no errors (got %d)" % importer.get_error_count(), importer.get_error_count() == 0)
+	_check("a data-only sync still shows the image", _pixel(_main_asset(project, "pic")) == Color.RED)
+	_check("a data-only sync keeps the image recorded", _in_place_map(out).has(BUILD_IMAGE))
+	_check("and the next launch still finds it",
+		_pixel(_main_asset(ImporterScript.new().load_project_local(out), "pic")) == Color.RED)
+
+
+## The editor accepts its content folder in any letter case.
+func _test_content_folder_in_any_letter_case() -> void:
+	var root := _inside("content_case")
+	_write_project(root, Color.RED)
+	DirAccess.rename_absolute(root.path_join("sf/content"), root.path_join("sf/Content_tmp"))
+	DirAccess.rename_absolute(root.path_join("sf/Content_tmp"), root.path_join("sf/Content"))
+	var out := root.path_join("out")
+
+	ImporterScript.new().import_project(root.path_join("sf/build"), out)
+	_check("a Content folder is used in place",
+		_in_place_map(out).get(BUILD_IMAGE, "") == root.path_join("sf/Content").path_join(CONTENT_IMAGE))
+	_check("the editor's project file next to Content is recognised",
+		ImporterScript.is_editor_project_file(root.path_join("sf/Story.storyflow")))
+
+
+## On Windows the editor may send the project path with other letter case than
+## Godot uses for the same folder, a lowercase drive letter most often.
+func _test_build_path_in_other_letter_case_on_windows() -> void:
+	if OS.get_name() != "Windows":
+		return
+	var root := _inside("drive_case")
+	_write_project(root, Color.RED)
+	var out := root.path_join("out")
+	var build := ProjectSettings.globalize_path(root.path_join("sf/build"))
+	build = build.substr(0, 1).to_lower() + build.substr(1)
+
+	ImporterScript.new().import_project(build, out)
+	_check("a lowercase drive letter is still inside the project", _in_place_map(out).has(BUILD_IMAGE))
+	_check("no copy is written for it", _count_files(out, "hero.png") == 0)
+
+
+## A data-only sync after the project left res:// must not carry the dead path on.
+func _test_data_only_sync_after_moving_out_records_nothing() -> void:
+	var root := _inside("moved_out")
+	_write_project(root, Color.RED)
+	var out := root.path_join("out")
+	_write_text(out.path_join(META_NAME), JSON.stringify({
+		"output_dir": out,
+		"in_place_images": {BUILD_IMAGE: root.path_join("gone/content/Characters/Hero.png")},
+	}))
+	DirAccess.remove_absolute(root.path_join("sf/build").path_join(BUILD_IMAGE))
+
+	ImporterScript.new().import_project(root.path_join("sf/build"), out)
+	_check("a path that no longer loads is not recorded again", not _in_place_map(out).has(BUILD_IMAGE))
+
+
+## The editor may spell the folders above content/ in other letter case than
+## they have on disk. Windows opens either, but an exported game looks files up
+## by exact name, so the recorded path must be the real spelling.
+func _test_folder_spelling_is_taken_from_disk_on_windows() -> void:
+	if OS.get_name() != "Windows":
+		return
+	var root := _inside("folder_case")
+	_write_project(root, Color.RED)
+	var out := root.path_join("out")
+	var build := ProjectSettings.globalize_path(root.path_join("sf/build")).replace("/folder_case/sf/", "/FOLDER_CASE/SF/")
+
+	ImporterScript.new().import_project(build, out)
+	_check("the recorded path is spelled as on disk",
+		_in_place_map(out).get(BUILD_IMAGE, "") == root.path_join("sf/content").path_join(CONTENT_IMAGE))
+
+
+## An image missing from the build falls back to the copy an older sync left. The
+## clean-up of in-place images must not delete it from under that image.
+func _test_a_copy_another_image_falls_back_to_is_kept() -> void:
+	var root := _inside("fallback_kept")
+	_write_project(root, Color.RED)
+	_add_asset(root, "other", "image", "other/hero.png")
+	var out := root.path_join("out")
+	_write_png(out.path_join("images/hero.png"), Color.GREEN)
+
+	var project := ImporterScript.new().import_project(root.path_join("sf/build"), out)
+	_check("the copy the other image uses is kept", FileAccess.file_exists(out.path_join("images/hero.png")))
+	_check("the other image still resolves", _pixel(_main_asset(project, "other")) == Color.GREEN)
+	_check("the first image is still used in place", _pixel(_main_asset(project, "pic")) == Color.RED)
+
+
+## Should the output directory be the content folder itself, the clean-up must
+## never delete the authored original it is using.
+func _test_output_over_the_content_folder_keeps_the_original() -> void:
+	var root := _inside("output_over_content")
+	var original := root.path_join("sf/content/images/hero.png")
+	_write_png(original, Color.RED)
+	DirAccess.make_dir_recursive_absolute(root.path_join("sf/build/images"))
+	DirAccess.copy_absolute(original, root.path_join("sf/build/images/hero.png"))
+	_write_project_file(root.path_join("sf/build"), {"pic": {"type": "image", "path": "images/hero.png"}})
+
+	ImporterScript.new().import_project(root.path_join("sf/build"), root.path_join("sf/content"))
+	_check("the authored original survives", FileAccess.file_exists(original))
+
+
 # =============================================================================
 # Where images are still copied
 # =============================================================================
@@ -145,6 +261,8 @@ func _test_project_outside_the_godot_project_still_copies() -> void:
 		FileAccess.file_exists(out.path_join("images/hero.png")))
 	_check("the copied image resolves", _pixel(_main_asset(project, "pic")) == Color.RED)
 	_check("nothing is recorded as used in place", _in_place_map(out).is_empty())
+	var meta = JSON.parse_string(_read_text(out.path_join(META_NAME)))
+	_check("the metadata has no in-place entry at all", meta is Dictionary and not meta.has("in_place_images"))
 
 
 ## The build is what was exported. A content file changed since then is not
