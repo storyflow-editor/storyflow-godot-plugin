@@ -426,14 +426,15 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	_dispose(component)
 
 	# halting: For Each (1, 2, 3) -> Branch(Stop): false -> Set Bool(Stop = true),
-	# true -> Set Int(Seen = entry) -> a Random Branch without options, where the walk stops.
+	# true -> Set Int(Seen = entry) -> Run Script of a script that does not exist, where the walk
+	# stops on an error, in the first run and again in the run after Load.
 	# The second entry leaves the loop mid-way.
 	var halting := _script(
 		_loop_nodes("haltLoop", "array", "haltEntries") + [
 			_node("haltStop", "getBool", {"variable": "stop"}), _node("haltGate", "branch"),
 			_node("haltArm", "setBool", {"variable": "stop", "value": true}),
 			_node("haltSeen", "setInt", {"variable": "seen", "isGlobal": true}),
-			_node("halt", "randomBranch", {"options": []})],
+			_node("halt", "runScript", {"script": "missing.json"})],
 		_loop_edges("haltLoop", "array") + [
 			_flow("0", "", "haltLoop"), _flow("haltLoop", "loopBody", "haltGate"), _flow("haltGate", "false", "haltArm"),
 			_flow("haltGate", "true", "haltSeen"), _flow("haltSeen", "1", "halt"),
@@ -449,7 +450,7 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	var reloaded := [_at(component), _global("seen")]
 	component.advance_dialogue()
 	_expect("B4 %s: Load taken after a walk stopped inside the loop body, its next run starts at the first entry" % _mode(rollback),
-		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["chapter", 2], true, [["main", "A"], 0], 2, []])
+		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["chapter", 2], true, [["main", "A"], 0], 2, ["Script not found: missing", "Script not found: missing"]])
 	_dispose(component)
 
 
@@ -536,6 +537,10 @@ func _tails() -> Array:
 			"variables": [_variable("mode", "enum", "x", {"enumValues": ["x"]})]}),
 		_tail("Block Rollback", "blockRollback"),
 		_tail("Run Script whose output is unconnected", "runScript", {"script": "empty.json"}),
+		# A node set up wrong runs nothing after it, so it ends the body as an unconnected one does.
+		_tail("Run Script with no script", "runScript"),
+		_tail("Run Flow with no flow", "runFlow"),
+		_tail("Random Branch with no options", "randomBranch", {"options": []}),
 		_tail("Run Flow into a flow with nothing after its entry", "runFlow", {"flowId": "side"},
 			{"nodes": [_node("sideEntry", "entryFlow", {"flowId": "side"})], "flows": [{"id": "side", "name": "Side"}]}),
 		_tail("For Each whose Completed is unconnected", "forEachIntLoop", {}, {

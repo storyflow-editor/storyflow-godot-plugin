@@ -2481,6 +2481,7 @@ func _handle_run_script(node: Dictionary) -> void:
 	var target_script_path: String = data.get("script", "")
 	if target_script_path.is_empty():
 		push_warning("StoryFlow: RunScript node has no script selected")
+		_end_loop_body()
 		return
 
 	var mgr := get_manager()
@@ -2624,6 +2625,7 @@ func _handle_run_flow(node: Dictionary) -> void:
 	var flow_id: String = data.get("flowId", "")
 	if flow_id.is_empty():
 		push_warning("StoryFlow: RunFlow node has no flow selected")
+		_end_loop_body()
 		return
 
 	if _context.flow_call_stack.size() >= StoryFlowExecutionContext.MAX_FLOW_DEPTH:
@@ -2871,6 +2873,7 @@ func _handle_random_branch(node: Dictionary) -> void:
 	var data: Dictionary = node.get("data", {})
 	var options: Array = data.get("randomBranchOptions", [])
 	if options.size() == 0:
+		_end_loop_body()
 		return
 
 	# Calculate total weight (resolve connected integer handles per option)
@@ -3475,6 +3478,15 @@ func _run_loop_body(node: Dictionary, node_state: StoryFlowNodeRuntimeState) -> 
 		context.current_node_id = node["id"]
 		_sf_trace("NODE %s %s" % [node["id"], node.get("type_string", "")])
 	return again
+
+
+## A node set up wrong runs nothing after it, so inside a For Each body it ends the iteration, as a
+## node with nothing connected after it does. Stopping instead would leave the loop open.
+func _end_loop_body() -> void:
+	if _context.loop_stack.size() > 0:
+		var loop_frame: StoryFlowLoopFrame = _context.loop_stack.back()
+		if loop_frame.type == StoryFlowTypes.LoopType.FOR_EACH:
+			_continue_for_each_loop(loop_frame.node_id)
 
 
 func _continue_for_each_loop(node_id: String) -> void:
