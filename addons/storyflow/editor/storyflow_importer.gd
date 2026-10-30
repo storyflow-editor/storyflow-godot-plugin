@@ -755,7 +755,7 @@ func _parse_node_data(type_string: String, node_obj: Dictionary) -> Dictionary:
 					if opt is Dictionary:
 						random_opts.append({
 							"id": opt.get("id", ""),
-							"weight": maxi(1, int(opt.get("weight", 1))),
+							"weight": maxi(0, int(opt.get("weight", 1))),
 						})
 				data["randomBranchOptions"] = random_opts
 			elif first.has("text"):
@@ -867,7 +867,7 @@ func _parse_node_data(type_string: String, node_obj: Dictionary) -> Dictionary:
 			if opt is Dictionary:
 				random_opts.append({
 					"id": opt.get("id", ""),
-					"weight": maxi(1, int(opt.get("weight", 1))),
+					"weight": maxi(0, int(opt.get("weight", 1))),
 				})
 		data["randomBranchOptions"] = random_opts
 

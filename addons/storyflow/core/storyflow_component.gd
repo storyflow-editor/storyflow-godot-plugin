@@ -2889,8 +2889,13 @@ func _handle_random_branch(node: Dictionary) -> void:
 		resolved_weights.append(w)
 		total_weight += w
 
-	# If all weights are zero, fall back to first option
+	# If all weights are zero, fall back to first option. The draw is still spent, as the editor
+	# rolls before it finds no option to land in, so the draws after this one match.
 	if total_weight <= 0:
+		if _context.rollback_rng:
+			_context.rollback_rng.next_uint()
+		else:
+			randi()
 		var first_option: Dictionary = options[0]
 		var source_handle := StoryFlowHandles.source(node["id"], first_option.get("id", ""))
 		_process_next_node(source_handle)
