@@ -15,7 +15,10 @@ const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 # =============================================================================
 
 const MAX_EVALUATION_DEPTH := 100
-const MAX_PROCESSING_DEPTH := 1000
+## Nodes a walk may go through without reaching a line. The walk is recursive, a few GDScript calls per
+## node, and Godot runs out of stack at about 500 nodes: a script stack overflow for Set nodes, a crash
+## for heavier ones and for Run Script calls. The guard has to stop well before that.
+const MAX_PROCESSING_DEPTH := 250
 ## Legacy default API; execution uses the project's max_script_nesting setting.
 const MAX_SCRIPT_DEPTH := 20
 const MAX_FLOW_DEPTH := 50
