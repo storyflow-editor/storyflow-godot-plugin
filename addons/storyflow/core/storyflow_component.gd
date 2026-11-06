@@ -96,6 +96,10 @@ var _pending_rollback_availability := false
 var _rollback = null
 var _rollback_was_enabled: bool = false
 var _rollback_depth: int = 0
+## A walk's loop is running: the node a handler moves on to is handed to it, not called into.
+var _walking: bool = false
+## The node the running walk goes on to next, handed over by the node it just ran.
+var _walk_next: Dictionary = {}
 var _session_generation: int = 0
 ## Errors reported so far, so a walk can tell whether it stopped on one.
 var _reported_errors: int = 0
@@ -332,7 +336,7 @@ func start_dialogue_with_script(path: String) -> void:
 		if script_asset.find_connection_by_source_handle(StoryFlowHandles.source("0")).is_empty():
 			_report_error("Start node is not connected")
 		else:
-			_process_node(start_node)
+			_walk_now(_process_node.bind(start_node))
 			_end_called_scripts_left_without_a_line(0)
 	else:
 		_report_error("Start node (id=0) not found in script")
@@ -435,7 +439,7 @@ func select_option(option_id: String) -> void:
 	var source_handle := StoryFlowHandles.source(dialogue_node_id, option_id)
 	var walk_depth := _context.call_stack.size()
 	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
-		_process_next_node(source_handle)
+		_walk_now(_process_next_node.bind(source_handle))
 		_end_called_scripts_left_without_a_line(walk_depth)
 
 	# End processing chain — flush any deferred re-render
@@ -504,7 +508,7 @@ func advance_dialogue() -> void:
 	_is_processing_chain = true
 	_dialogue_dirty = false
 	var walk_depth := _context.call_stack.size()
-	_process_next_node(header_handle)
+	_walk_now(_process_next_node.bind(header_handle))
 	_end_called_scripts_left_without_a_line(walk_depth)
 	_is_processing_chain = false
 	_flush_deferred_dialogue_update()
@@ -2151,24 +2155,60 @@ func _build_dispatch_table() -> void:
 # Core Processing
 # =============================================================================
 
+## Goes on to a node. Inside a walk the node is handed to the walk's loop, which runs it once the
+## node that moved on to it has returned, so a run of any length takes no more GDScript calls than
+## one node does. Outside a walk it starts one.
 func _process_node(node: Dictionary) -> void:
 	if node.is_empty():
 		return
-	if not _context.is_executing:
+	if _walking:
+		_walk_next = node
 		return
-	if _context.is_paused:
-		return
+	_walk(node)
 
-	# Processing depth protection against cyclic graphs
-	if _context.processing_depth >= StoryFlowExecutionContext.MAX_PROCESSING_DEPTH:
-		_report_error("Max processing depth exceeded (%d) - possible cyclic graph" % StoryFlowExecutionContext.MAX_PROCESSING_DEPTH)
-		stop_dialogue()
-		return
-	var processing_context := _context
-	if _rollback:
+
+## Runs `continuation` as a walk of its own, to its end, even inside another walk: for a caller that
+## needs the walk done before it goes on, such as a For Each looking at what its body asked for.
+func _walk_now(continuation: Callable) -> void:
+	var outer_walking := _walking
+	_walking = false
+	continuation.call()
+	_walking = outer_walking
+
+
+## A walk from `node`: each node in turn until one hands over no next node, which is a line, an end, a
+## dead end or a stop. The depth counts the nodes of this walk on top of any walk it runs inside, the
+## way the nested calls of the recursive walk did, and the processing guard reads it.
+func _walk(node: Dictionary) -> void:
+	var walk_context := _context
+	var outer_walking := _walking
+	var outer_next := _walk_next
+	var depth_before := walk_context.processing_depth
+	var counted := _rollback != null
+	if counted:
 		_rollback_depth += 1
-	_context.processing_depth += 1
+	_walking = true
+	var next := node
+	while not next.is_empty() and _context == walk_context and walk_context.is_executing and not walk_context.is_paused:
+		_walk_next = {}
+		# Processing depth protection against cyclic graphs
+		if walk_context.processing_depth >= StoryFlowExecutionContext.MAX_PROCESSING_DEPTH:
+			_report_error("Max processing depth exceeded (%d) - possible cyclic graph" % StoryFlowExecutionContext.MAX_PROCESSING_DEPTH)
+			stop_dialogue()
+			break
+		walk_context.processing_depth += 1
+		_run_node(next)
+		next = _walk_next
+	_walking = outer_walking
+	_walk_next = outer_next
+	walk_context.processing_depth = depth_before
+	if counted and _rollback_depth > 0:
+		_rollback_depth -= 1
+	if _rollback:
+		_rollback.capture()
 
+
+func _run_node(node: Dictionary) -> void:
 	_context.current_node_id = node.get("id", "")
 
 	var node_type: StoryFlowTypes.NodeType = node.get("type", StoryFlowTypes.NodeType.UNKNOWN)
@@ -2190,12 +2230,6 @@ func _process_node(node: Dictionary) -> void:
 		# do not freeze on plugin versions that predate the node type.
 		push_warning("StoryFlow: Unsupported node type '%s' at node %s, skipping" % [node.get("type_string", ""), node.get("id", "")])
 		_process_next_node(StoryFlowHandles.source(node.get("id", "")))
-
-	processing_context.processing_depth = maxi(0, processing_context.processing_depth - 1)
-	if _rollback_depth > 0:
-		_rollback_depth -= 1
-	if _rollback:
-		_rollback.capture()
 
 
 func _process_next_node(source_handle: String) -> void:
@@ -2378,7 +2412,7 @@ func _end_called_scripts_left_without_a_line(walk_depth: int) -> void:
 		if ending_generation != _session_generation or not frame.script_asset:
 			return
 		_restore_caller(frame)
-		_end_loop_body()
+		_walk_now(_end_loop_body)
 
 
 func _handle_branch(node: Dictionary) -> void:
@@ -3519,7 +3553,7 @@ func _run_loop_body(node: Dictionary, node_state: StoryFlowNodeRuntimeState) -> 
 	var was_running := node_state.loop_running
 	node_state.loop_running = true
 	node_state.loop_continue = false
-	_process_next_node(StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_LOOP_BODY))
+	_walk_now(_process_next_node.bind(StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_LOOP_BODY)))
 	node_state.loop_running = was_running
 	var again := node_state.loop_continue and context == _context and context.is_executing and not context.is_paused
 	node_state.loop_continue = false

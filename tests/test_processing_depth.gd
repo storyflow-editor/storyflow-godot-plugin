@@ -1,16 +1,18 @@
 extends SceneTree
-## The processing depth guard stops a walk that never reaches a line before Godot runs out of stack.
+## A walk that never reaches a line stops at the processing guard, 1,000 nodes as in Unity and Unreal.
 ##
-## The walk is recursive: every node it moves on to is another few GDScript calls deep, until a line
-## ends the walk. Godot stops a script at about 2,000 nested calls, about 500 Set nodes in a row, and
-## heavier nodes run the native stack out at about the same depth, which ends the game process. The
-## guard used to stop at 1,000 nodes, so it never fired: a cycle of nodes with no line raised
-## Godot's stack overflow instead of the StoryFlow error, and a cycle through Run Script crashed.
+## The walk used to recurse: every node it moved on to was another few GDScript calls deep. Godot
+## stops a script at about 2,000 nested calls, about 500 Set nodes in a row, and heavier nodes ran
+## the native stack out at about the same depth, which ended the game process. So the guard could
+## not reach 1,000. The walk is now a loop that takes each next node in turn, so its length costs
+## no stack.
 ##
+##   P0 The guard stops at 1,000 nodes, as in Unity and Unreal.
 ##   P1 A cycle of Set nodes with no line stops at the guard with the error and ends the dialogue.
 ##   P2 A cycle of heavier nodes, array and map writes, stops at the guard the same way.
 ##   P3 A cycle through a Run Script that returns stops at the guard the same way.
-##   P4 A chain just under the guard still reaches its line.
+##   P4 A chain of Set nodes just under the guard still reaches its line.
+##   P5 A chain of 600 array and map writes, past where the recursive walk crashed, reaches its line.
 ##
 ## Graphs are written in the exported JSON dialect and go through the importer. Run under
 ## tests/run_tests.ps1, which also fails on any SCRIPT ERROR, such as Godot's stack overflow.
@@ -32,6 +34,7 @@ func _initialize() -> void:
 	manager = Manager.new()
 	manager.name = "StoryFlowRuntime"
 	root.add_child(manager)
+	_expect("P0 the guard stops at 1,000 nodes, as in Unity and Unreal", StoryFlowExecutionContext.MAX_PROCESSING_DEPTH, 1000)
 	for rollback in [false, true]:
 		_test_cycle("P1", "of Set nodes", [_node("one", "setInt", {"variable": "count", "value": 1}),
 			_node("two", "setBool", {"variable": "flag", "value": true})], rollback)
@@ -39,6 +42,7 @@ func _initialize() -> void:
 			_node("two", "setMapValue", {"variable": "pairs", "keyType": "string", "valueType": "integer", "value1": "k", "value2": 1})], rollback)
 		_test_run_script_cycle(rollback)
 	_test_chain_under_the_guard()
+	_test_long_chain_of_heavy_nodes()
 	print("Processing depth: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -100,6 +104,27 @@ func _test_chain_under_the_guard() -> void:
 	var component = _start({"main.json": _script(nodes, connections)})
 	component.select_option("go")
 	_expect("P4 a chain of %d Set nodes reaches its line" % length, [_line_id(component), errors], ["Done", []])
+	_dispose(component)
+
+
+# =============================================================================
+# P5. A long chain of heavy nodes
+# =============================================================================
+
+## main: line A, Go -> 600 nodes alternating Add To Int Array(Numbers, 1) and Set Map Value(Pairs) -> line Done.
+func _test_long_chain_of_heavy_nodes() -> void:
+	var length := 600
+	var nodes := [_line("A", ["go"]), _line("Done", [])]
+	var connections := [_flow("0", "", "A"), _flow("A", "go", "n0")]
+	for i in length:
+		if i % 2 == 0:
+			nodes.append(_node("n%d" % i, "addToIntArray", {"variable": "numbers", "value": 1}))
+		else:
+			nodes.append(_node("n%d" % i, "setMapValue", {"variable": "pairs", "keyType": "string", "valueType": "integer", "value1": "k", "value2": i}))
+		connections.append(_flow("n%d" % i, "1", "n%d" % (i + 1) if i + 1 < length else "Done"))
+	var component = _start({"main.json": _script(nodes, connections)})
+	component.select_option("go")
+	_expect("P5 a chain of %d array and map writes reaches its line" % length, [_line_id(component), errors], ["Done", []])
 	_dispose(component)
 
 
