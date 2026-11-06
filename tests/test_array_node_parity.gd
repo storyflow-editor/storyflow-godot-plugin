@@ -11,10 +11,12 @@ extends SceneTree
 ##   G7  An exit flow whose route is not connected in the caller stays in the called script.
 ##   G8  Add To String Array adds the wired value even when it is empty.
 ##   G10 Run Script and Run Flow report a Start with nothing connected, and a flow that has no
-##       entry, with the editor's messages. Only the exact id "start" means the Start flow.
+##       entry, with the editor's messages. Only the exact id "start" means the Start flow. A Run
+##       Script refuses a script whose Start leads nowhere before switching to it, so its line comes back.
 ##   G11 A Run Script parameter with nothing wired passes its type's empty value; a map passes nothing.
 ##   G12 Run Script without a script and Run Flow without a flow only warn, at the nesting limit
-##       too; a missing script and a story whose Start has nothing connected are errors.
+##       too; a missing script and a story whose Start has nothing connected are errors. An error
+##       before a story's first line ends the dialogue.
 ##   G9  A local and a global that share an id (the export derives ids from names): the node's
 ##       isGlobal flag alone picks the scope, for reads, writes and the change event.
 ##
@@ -287,30 +289,43 @@ func _test_scope_follows_the_flag() -> void:
 # =============================================================================
 
 func _test_flow_and_script_entry_errors() -> void:
-	# main: line A, Go -> Run Script(hollow). hollow: a Start with nothing connected.
-	var main := _script(
-		[_node("A", "dialogue", {"text": "A", "choices": [{"id": "go", "text": "go"}]}), _node("call", "runScript", {"script": "hollow.json"})],
-		[_flow("0", "", "A"), _flow("A", "go", "call")])
-	var component = _start({"main.json": main, "hollow.json": _script([_line("Unreached")], [])})
-	component.select_option("go")
-	_expect("G10 Run Script into a script whose Start has nothing connected reports it", errors, ["Script's Start node is not connected"])
-	_dispose(component)
+	# main: line A, Go -> Run Script(hollow), Next -> line B. hollow's Start has nothing connected, or leads to a node
+	# hollow does not have. The call is refused before hollow becomes the current script, so line A comes back.
+	for start in [[], [_flow("0", "", "gone")]]:
+		var main := _script(
+			[_node("A", "dialogue", {"text": "A", "choices": [{"id": "go", "text": "go"}, {"id": "next", "text": "next"}]}),
+				_line("B"), _node("call", "runScript", {"script": "hollow.json"})],
+			[_flow("0", "", "A"), _flow("A", "go", "call"), _flow("A", "next", "B")])
+		var component = _start({"main.json": main, "hollow.json": _script([_line("Unreached")], start)})
+		var started := []
+		component.script_started.connect(func(path): started.append(path))
+		component.select_option("go")
+		var leads := "has nothing connected" if start.is_empty() else "leads to a node it does not have"
+		_expect("G10 Run Script into a script whose Start %s reports it and shows line A again" % leads,
+			[errors, _line_id(component), component.is_waiting_for_input(), component._context.current_script.script_path,
+				component._context.call_stack.size(), started],
+			[["Script's Start node is not connected" if start.is_empty() else "Target node not found: gone"], "A", true, "main", 0, []])
+		component.select_option("next")
+		_expect("G10 after a Run Script into a script whose Start %s, line A's other option still works" % leads, _line_id(component), "B")
+		_dispose(component)
 
 	# main: line A, Go -> Run Flow. The flow has no Entry Flow node, under an unknown id and under "Start".
 	for flow_id in ["side", "Start"]:
-		main = _script(
+		var main := _script(
 			[_node("A", "dialogue", {"text": "A", "choices": [{"id": "go", "text": "go"}]}), _node("jump", "runFlow", {"flowId": flow_id})],
 			[_flow("0", "", "A"), _flow("A", "go", "jump")])
 		main["flows"] = [{"id": "side", "name": "Side"}]
-		component = _start({"main.json": main})
+		var component = _start({"main.json": main})
 		component.select_option("go")
 		_expect("G10 Run Flow to \"%s\" without an Entry Flow reports the flow as not found" % flow_id,
 			[errors, component._context.flow_call_stack.size()], [['Flow "%s" not found' % ("Side" if flow_id == "side" else flow_id)], 0])
 		_dispose(component)
 
-	# A script whose Start has nothing connected never walks, so the Run Flow is entered directly.
-	main = _script([_node("jump", "runFlow", {"flowId": "start"})], [])
-	component = _start({"main.json": main})
+	# A dialogue never runs in a script whose Start has nothing connected: starting one ends it and calling one is
+	# refused. So that script is made current by hand and its Run Flow entered directly.
+	var component = _start({"main.json": _script([_line("A")], [_flow("0", "", "A")]),
+		"hollow.json": _script([_node("jump", "runFlow", {"flowId": "start"})], [])})
+	component._context.current_script = manager.get_project().get_storyflow_script("hollow")
 	errors = []
 	component._process_node(component._context.current_script.get_node("jump"))
 	_expect("G10 Run Flow to the Start flow with nothing connected to Start reports it",
@@ -371,9 +386,16 @@ func _test_diagnostics() -> void:
 		_expect("G12 " + case[0], [_line_id(component), errors], ["A", case[2]])
 		_dispose(component)
 
-	var component = _start({"main.json": _script([_line("Unreached")], [])})
-	_expect("G12 starting a story whose Start has nothing connected is an error", errors, ["Start node is not connected"])
-	_dispose(component)
+	# The first walk stops on an error before any line is shown. The dialogue ends instead of staying active, where it
+	# would refuse every save load until the game stopped it.
+	for case in [
+			["whose Start has nothing connected", [], "Start node is not connected"],
+			["whose Start leads to a node it does not have", [_flow("0", "", "gone")], "Target node not found: gone"],
+			["that stops on an error before its first line", [_flow("0", "", "tail"), _flow("tail", "output", "Unreached")], "Script not found: missing"]]:
+		var component = _start({"main.json": _script([_line("Unreached"), _node("tail", "runScript", {"script": "missing.json"})], case[1])})
+		_expect("G12 starting a story %s is an error that ends the dialogue" % case[0],
+			[errors, component.is_dialogue_active(), manager.is_dialogue_active()], [[case[2]], false, false])
+		_dispose(component)
 
 	# main: line A. Deeper -> Run Script(main), Go -> Run Script with no script. The missing script
 	# is looked at before the nesting limit, so at the limit it still only warns.
@@ -381,7 +403,7 @@ func _test_diagnostics() -> void:
 		[_node("A", "dialogue", {"text": "A", "choices": [{"id": "deeper", "text": "deeper"}, {"id": "go", "text": "go"}]}),
 			_node("again", "runScript", {"script": "main.json"}), _node("tail", "runScript")],
 		[_flow("0", "", "A"), _flow("A", "deeper", "again"), _flow("A", "go", "tail")])
-	component = _start({"main.json": nested})
+	var component = _start({"main.json": nested})
 	for depth in 20:
 		component.select_option("deeper")
 	component.select_option("go")

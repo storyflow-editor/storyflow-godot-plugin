@@ -97,6 +97,8 @@ var _rollback = null
 var _rollback_was_enabled: bool = false
 var _rollback_depth: int = 0
 var _session_generation: int = 0
+## Errors reported so far, so a walk can tell whether it stopped on one.
+var _reported_errors: int = 0
 var _tearing_down: bool = false
 var _rollback_audio: Dictionary = {}
 var _context: StoryFlowExecutionContext = null
@@ -324,14 +326,21 @@ func start_dialogue_with_script(path: String) -> void:
 		return
 
 	# Find start node and begin execution
+	var errors_before := _reported_errors
 	var start_node: Dictionary = script_asset.get_start_node()
 	if not start_node.is_empty():
 		if script_asset.find_connection_by_source_handle(StoryFlowHandles.source("0")).is_empty():
 			_report_error("Start node is not connected")
-			return
-		_process_node(start_node)
+		else:
+			_process_node(start_node)
 	else:
 		_report_error("Start node (id=0) not found in script")
+
+	# The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
+	# rather than staying active, where it would refuse every save load until the game stopped it.
+	if _reported_errors != errors_before and starting_generation == _session_generation and _context.is_executing \
+			and not _context.is_waiting_for_input and _context.current_dialogue_state == null:
+		stop_dialogue()
 
 
 ## Resolve the node the dialogue UI attaches under, routed by the UI root's type.
@@ -2499,6 +2508,17 @@ func _handle_run_script(node: Dictionary) -> void:
 		_report_error("Script not found: %s" % target_script_path)
 		return
 
+	# A called script whose Start leads nowhere is refused before it becomes the current script, as a
+	# missing one is, so the walk ends in this script and the line it started from is shown again
+	if not target_script.get_start_node().is_empty():
+		var start_edge: Dictionary = target_script.find_connection_by_source_handle(StoryFlowHandles.source("0"))
+		if start_edge.is_empty():
+			_report_error("Script's Start node is not connected")
+			return
+		if target_script.get_node(start_edge.get("target", "")).is_empty():
+			_report_error("Target node not found: %s" % start_edge.get("target", ""))
+			return
+
 	# Evaluate parameter values BEFORE pushing (while still in calling script context)
 	var param_values: Dictionary = {}
 	var script_params: Array = data.get("scriptParameters", [])
@@ -2612,9 +2632,6 @@ func _handle_run_script(node: Dictionary) -> void:
 	# Start from node 0 in new script
 	var start_node: Dictionary = target_script.get_start_node()
 	if not start_node.is_empty():
-		if target_script.find_connection_by_source_handle(StoryFlowHandles.source("0")).is_empty():
-			_report_error("Script's Start node is not connected")
-			return
 		_process_node(start_node)
 	else:
 		_report_error("Start node not found in script: %s" % target_script_path)
@@ -4691,6 +4708,7 @@ func _on_dialogue_audio_finished() -> void:
 
 
 func _report_error(message: String) -> void:
+	_reported_errors += 1
 	push_error("[StoryFlow] %s" % message)
 	error_occurred.emit(message)
 

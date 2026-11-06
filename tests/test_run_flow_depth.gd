@@ -8,7 +8,8 @@ extends SceneTree
 ##
 ##   F1 A Run Flow loop back to Start through a line runs 60 laps with no error.
 ##   F2 A loop back into a flow of the script, a shop that reopens, runs 60 rounds with no error.
-##   F3 A Run Flow loop with no line in it still stops at the limit with the error.
+##   F3 A Run Flow loop with no line in it still stops at the limit with the error. Before the story's
+##      first line nothing can be shown after it, so the dialogue ends.
 ##   F4 An exit flow reached after a line in a called script still leaves through the caller's exit.
 ##   F5 A walk that runs out of connections inside a flow shows its line again, and that showing
 ##      restarts the count too. The editor's runtime shows nothing at such a dead end, so there the
@@ -108,8 +109,8 @@ func _test_loop_with_no_line() -> void:
 	var main := _script(spin_nodes + [_node("go", "runFlow", {"flowId": "spin"})], spin_edges + [_flow("0", "", "go")])
 	main["flows"] = [{"id": "spin", "name": "Spin"}]
 	var component = _start({"main.json": main})
-	_expect("F3 a Run Flow loop with no line, entered at Start, stops at the limit with the error",
-		[errors, _depth(component), component.is_waiting_for_input()], [[TOO_DEEP], 50, false])
+	_expect("F3 a Run Flow loop with no line, entered at Start, stops at the limit with the error, which ends the dialogue",
+		[errors, component.is_dialogue_active()], [[TOO_DEEP], false])
 	_dispose(component)
 
 	# main: A (Go) -> Run Flow(Spin). Each choice runs the loop to the limit again, and the line,
