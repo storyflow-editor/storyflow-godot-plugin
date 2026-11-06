@@ -4,6 +4,7 @@ extends SceneTree
 ##   S1 A project-updated message whose build folder cannot be imported reports a failed sync.
 ##   S2 A project-updated message with no project path reports a failed sync.
 ##   S3 The dock shows the failure and goes back to Connected.
+##   S4 A sync-failed message from StoryFlow Editor, a sync that did not run there, reports a failed sync.
 ##
 ## S3 drives the real dock. Connect saves the dock settings, so the saved file is put back after,
 ## and the port is one nothing listens on. Nothing polls the socket, so no message is ever sent.
@@ -19,6 +20,7 @@ func _initialize() -> void:
 	await process_frame
 	_test_sync_reports_failures()
 	_test_dock_shows_a_failed_sync()
+	_test_editor_reports_a_failed_sync()
 	print("Live sync status: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -39,6 +41,15 @@ func _test_sync_reports_failures() -> void:
 		sync.sync_failed.connect(func(): outcomes.append("failed"))
 		sync._handle_project_updated(case[1])
 		_expect("%s reports a failed sync" % case[0], outcomes, ["failed"])
+
+
+func _test_editor_reports_a_failed_sync() -> void:
+	var sync := StoryFlowWebSocketSync.new()
+	var outcomes := []
+	sync.sync_complete.connect(func(_project, _errors): outcomes.append("complete"))
+	sync.sync_failed.connect(func(): outcomes.append("failed"))
+	sync._handle_message(JSON.stringify({"type": "sync-failed", "payload": {"message": "The build folder is read-only"}}))
+	_expect("S4 a sync-failed message reports a failed sync", outcomes, ["failed"])
 
 
 func _test_dock_shows_a_failed_sync() -> void:
