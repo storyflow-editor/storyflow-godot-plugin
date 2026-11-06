@@ -333,6 +333,7 @@ func start_dialogue_with_script(path: String) -> void:
 			_report_error("Start node is not connected")
 		else:
 			_process_node(start_node)
+			_end_called_scripts_left_without_a_line(0)
 	else:
 		_report_error("Start node (id=0) not found in script")
 
@@ -432,8 +433,10 @@ func select_option(option_id: String) -> void:
 	# Continue from the selected option. With nothing connected it is a dead end, even inside a
 	# forEach body: the dialogue is re-rendered below rather than the loop moved on.
 	var source_handle := StoryFlowHandles.source(dialogue_node_id, option_id)
+	var walk_depth := _context.call_stack.size()
 	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
 		_process_next_node(source_handle)
+		_end_called_scripts_left_without_a_line(walk_depth)
 
 	# End processing chain — flush any deferred re-render
 	_is_processing_chain = false
@@ -500,7 +503,9 @@ func advance_dialogue() -> void:
 
 	_is_processing_chain = true
 	_dialogue_dirty = false
+	var walk_depth := _context.call_stack.size()
 	_process_next_node(header_handle)
+	_end_called_scripts_left_without_a_line(walk_depth)
 	_is_processing_chain = false
 	_flush_deferred_dialogue_update()
 	if _rollback:
@@ -2293,16 +2298,7 @@ func _handle_end(node: Dictionary) -> void:
 			return
 
 		if frame.script_asset:
-			_context.current_script = frame.script_asset
-			_context.local_variables = frame.saved_variables
-			_context.build_variable_name_index(_context.local_variables, false)
-
-			# Restore flow call stack
-			_context.flow_call_stack = frame.saved_flow_stack.duplicate()
-			_context.loop_stack.assign(frame.saved_loop_stack)
-			_context.node_runtime_states = frame.saved_node_runtime_states
-			# Caller expression memo predates callee writes; retained execution outputs stay intact.
-			_context.clear_boolean_memo()
+			_restore_caller(frame)
 
 			# Map output values using the RunScript node's scriptOutputs.
 			# Edge handles use scriptInterface output IDs, not variable IDs.
@@ -2351,6 +2347,38 @@ func _handle_end(node: Dictionary) -> void:
 	else:
 		# Main script complete
 		stop_dialogue()
+
+
+## Makes the caller in a popped call frame current again: its script, locals, flows, loops and node state.
+func _restore_caller(frame: StoryFlowCallFrame) -> void:
+	_context.current_script = frame.script_asset
+	_context.local_variables = frame.saved_variables
+	_context.build_variable_name_index(_context.local_variables, false)
+
+	# Restore flow call stack
+	_context.flow_call_stack = frame.saved_flow_stack.duplicate()
+	_context.loop_stack.assign(frame.saved_loop_stack)
+	_context.node_runtime_states = frame.saved_node_runtime_states
+	# Caller expression memo predates callee writes; retained execution outputs stay intact.
+	_context.clear_boolean_memo()
+
+
+## A walk that ran out of connections inside a called script, before that script showed a line, left the
+## story in that script while the line on screen is the caller's. Each such script ends where it stopped, as
+## if nothing were connected after its Run Script: no outputs come back and the Run Script's output is not
+## followed. Back in the caller a For Each around the call moves on, and otherwise the walk ends there too.
+func _end_called_scripts_left_without_a_line(walk_depth: int) -> void:
+	while _context.is_executing and not _context.is_waiting_for_input and _context.call_stack.size() > walk_depth:
+		_context.loop_stack.clear()
+		var frame: StoryFlowCallFrame = _context.call_stack.pop_back()
+		var ended_script_path := _context.current_script.script_path if _context.current_script else ""
+		_sf_trace('SCRIPT RETURN "%s"' % ended_script_path)
+		var ending_generation := _session_generation
+		script_ended.emit(ended_script_path)
+		if ending_generation != _session_generation or not frame.script_asset:
+			return
+		_restore_caller(frame)
+		_end_loop_body()
 
 
 func _handle_branch(node: Dictionary) -> void:

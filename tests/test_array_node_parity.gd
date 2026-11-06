@@ -17,6 +17,9 @@ extends SceneTree
 ##   G12 Run Script without a script and Run Flow without a flow only warn, at the nesting limit
 ##       too; a missing script and a story whose Start has nothing connected are errors. An error
 ##       before a story's first line ends the dialogue.
+##   G13 A walk that runs out of connections inside a called script, before that script shows a line,
+##       ends the script there, as if nothing were connected after its Run Script: the line the walk
+##       started from comes back and takes input, and a For Each around the call moves on.
 ##   G9  A local and a global that share an id (the export derives ids from names): the node's
 ##       isGlobal flag alone picks the scope, for reads, writes and the change event.
 ##
@@ -51,6 +54,7 @@ func _initialize() -> void:
 			_test_long_loop(rollback, loop_kind)
 		_test_dead_end_keeps_the_line(rollback)
 		_test_exit_flow_route(rollback)
+		_test_called_script_dead_end(rollback)
 	print("Array node parity: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -409,6 +413,51 @@ func _test_diagnostics() -> void:
 	component.select_option("go")
 	_expect("G12 Run Script with no script selected only warns at the nesting limit too",
 		[component._context.call_stack.size(), errors], [20, []])
+	_dispose(component)
+
+
+# =============================================================================
+# G13. A called script that runs out of connections before its first line
+# =============================================================================
+
+func _test_called_script_dead_end(rollback: bool) -> void:
+	var mode := "on" if rollback else "off"
+	# sub: Set Int with nothing connected after it.
+	var sub := _script([_node("tick", "setInt", {"variable": "n", "value": 1})], [_flow("0", "", "tick")], [_variable("n", "integer", 0)])
+
+	# main: line A, Go -> Run Script(sub), Next -> line B.
+	var main := _script(
+		[_node("A", "dialogue", {"text": "A", "choices": [{"id": "go", "text": "go"}, {"id": "next", "text": "next"}]}),
+			_line("B"), _node("call", "runScript", {"script": "sub.json"})],
+		[_flow("0", "", "A"), _flow("A", "go", "call"), _flow("A", "next", "B")])
+	var component = _start({"main.json": main, "sub.json": sub}, rollback)
+	var calls := []
+	component.script_started.connect(func(path): calls.append("start " + path))
+	component.script_ended.connect(func(path): calls.append("end " + path))
+	component.select_option("go")
+	_expect("G13 rollback %s: sub ends where it runs out and line A takes input again" % mode,
+		[_line_id(component), component.is_waiting_for_input(), component._context.current_script.script_path,
+			component._context.call_stack.size(), calls, errors],
+		["A", true, "main", 0, ["start sub", "end sub"], []])
+	component.select_option("next")
+	_expect("G13 rollback %s: line A's other option still works" % mode, _line_id(component), "B")
+	_dispose(component)
+
+	# main: line A, Go -> For Each [1, 2] -> Loop Body -> Run Script(sub), Completed -> line Done.
+	main = _script(
+		[_node("A", "dialogue", {"text": "A", "choices": [{"id": "go", "text": "go"}]}), _line("Done"),
+			_node("numbers", "getIntArray", {"variable": "numbers"}), _node("loop", "forEachIntLoop"), _node("call", "runScript", {"script": "sub.json"})],
+		[_flow("0", "", "A"), _flow("A", "go", "loop"), _flow("loop", "loopBody", "call"), _flow("loop", "completed", "Done"),
+			_data("numbers", "integer-array-", "loop", "integer-array-array")],
+		[_variable("numbers", "integer", [1, 2], {"isArray": true})])
+	component = _start({"main.json": main, "sub.json": sub}, rollback)
+	calls = []
+	component.script_started.connect(func(path): calls.append("start " + path))
+	component.script_ended.connect(func(path): calls.append("end " + path))
+	component.select_option("go")
+	_expect("G13 rollback %s: each call ends where sub runs out and the loop moves on to Completed" % mode,
+		[_line_id(component), component.is_waiting_for_input(), component._context.call_stack.size(), component._context.loop_stack.size(), calls, errors],
+		["Done", true, 0, 0, ["start sub", "end sub", "start sub", "end sub"], []])
 	_dispose(component)
 
 

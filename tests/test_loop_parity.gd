@@ -428,7 +428,8 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	# halting: For Each (1, 2, 3) -> Branch(Stop): false -> Set Bool(Stop = true),
 	# true -> Set Int(Seen = entry) -> Run Script of a script that does not exist, where the walk
 	# stops on an error, in the first run and again in the run after Load.
-	# The second entry leaves the loop mid-way.
+	# The second entry leaves the loop mid-way. halting has shown no line, so it ends where the
+	# walk stopped and the story is back in main.
 	var halting := _script(
 		_loop_nodes("haltLoop", "array", "haltEntries") + [
 			_node("haltStop", "getBool", {"variable": "stop"}), _node("haltGate", "branch"),
@@ -450,7 +451,7 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	var reloaded := [_at(component), _global("seen")]
 	component.advance_dialogue()
 	_expect("B4 %s: Load taken after a walk stopped inside the loop body, its next run starts at the first entry" % _mode(rollback),
-		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["chapter", 2], true, [["main", "A"], 0], 2, ["Script not found: missing", "Script not found: missing"]])
+		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["main", 2], true, [["main", "A"], 0], 2, ["Script not found: missing", "Script not found: missing"]])
 	_dispose(component)
 
 
