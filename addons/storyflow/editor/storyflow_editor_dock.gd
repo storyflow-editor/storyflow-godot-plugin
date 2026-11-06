@@ -222,6 +222,7 @@ func _on_connect_pressed() -> void:
 	_ws_sync.connected.connect(_on_ws_connected)
 	_ws_sync.disconnected.connect(_on_ws_disconnected)
 	_ws_sync.sync_complete.connect(_on_ws_sync_complete)
+	_ws_sync.sync_failed.connect(_on_ws_sync_failed)
 	_ws_sync.connect_to_editor(int(_sync_port_edit.value))
 	_poll_timer.start()
 
@@ -282,6 +283,11 @@ func _on_ws_sync_complete(project: StoryFlowProject, error_count: int) -> void:
 			project.title, project.scripts.size(), errors]
 	else:
 		_status_label.text = "Sync: %s (%d scripts)" % [project.title, project.scripts.size()]
+	_sync_status_label.text = "Status: Connected"
+
+
+func _on_ws_sync_failed() -> void:
+	_status_label.text = "Sync failed. Check Output log."
 	_sync_status_label.text = "Status: Connected"
 
 

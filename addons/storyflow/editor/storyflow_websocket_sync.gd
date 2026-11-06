@@ -7,6 +7,9 @@ signal disconnected()
 ## non-fatal write failures the import recorded, so the dock can report a
 ## partially failed sync instead of an unconditional success.
 signal sync_complete(project: StoryFlowProject, error_count: int)
+## Emitted when a sync the editor announced could not be imported, so the dock does not keep
+## showing it as in progress.
+signal sync_failed()
 
 var _socket: WebSocketPeer = null
 var _port: int = 9000
@@ -128,6 +131,7 @@ func _handle_project_updated(data: Dictionary) -> void:
 
 	if project_path.is_empty():
 		push_warning("[StoryFlow] project-updated message missing projectPath")
+		sync_failed.emit()
 		return
 
 	# Build directory is projectPath/build
@@ -141,3 +145,4 @@ func _handle_project_updated(data: Dictionary) -> void:
 		sync_complete.emit(project, importer.get_error_count())
 	else:
 		push_error("[StoryFlow] Failed to import project from sync")
+		sync_failed.emit()
