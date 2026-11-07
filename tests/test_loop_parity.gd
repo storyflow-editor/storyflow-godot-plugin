@@ -48,6 +48,7 @@ func _initialize() -> void:
 		_test_save_inside_called_script(rollback)
 		_test_load_reset_and_restart(rollback)
 		_test_save_and_load_after_loop(rollback)
+	_test_back_to_line_in_loop_body()
 	manager.delete_save(SLOT)
 	print("Loop parity: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -132,12 +133,40 @@ func _test_nested_loops(rollback: bool) -> void:
 		_dispose(component)
 
 
-## This plugin also runs a line inside a loop body, which the editor's runtime refuses. A choice
+## Every runtime plays a line inside a loop body, the StoryFlow Editor's too. A choice
 ## with nothing connected is not a finished iteration: it stays a dead end that keeps the line,
 ## as it is outside a loop.
 func _test_unconnected_option_in_loop_body(rollback: bool) -> void:
-	# main: For Each (1, 2) -> Pick (options Take and Stay), Take -> Add To Array(Log, entry), Completed -> Done.
-	var main := _script(
+	var component = _start({"main.json": _take_or_stay()}, rollback)
+	var steps := []
+	for option in ["stay", "take", "stay", "take"]:
+		component.select_option(option)
+		steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
+	_expect("%s: a choice with nothing connected keeps its line inside a loop body" % _mode(rollback), [steps, errors],
+		[[[["main", "Pick"], [], 1], [["main", "Pick"], [1], 1], [["main", "Pick"], [1], 1], [["main", "Done"], [1, 2], 0]], []])
+	_dispose(component)
+
+
+## Back from the line for the second element returns to the line for the first, and the loop then
+## runs on to Completed once.
+func _test_back_to_line_in_loop_body() -> void:
+	var component = _start({"main.json": _take_or_stay()}, true)
+	var steps := []
+	component.select_option("take")
+	steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
+	var result: Dictionary = component.go_back()
+	steps.append([result.get("ok", false), _at(component), _global("log"), component._context.loop_stack.size()])
+	for option in ["take", "take"]:
+		component.select_option(option)
+		steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
+	_expect("rollback: Back to a line inside a loop body returns to the earlier element", [steps, errors],
+		[[[["main", "Pick"], [1], 1], [true, ["main", "Pick"], [], 1], [["main", "Pick"], [1], 1], [["main", "Done"], [1, 2], 0]], []])
+	_dispose(component)
+
+
+## main: For Each (1, 2) -> Pick (options Take and Stay), Take -> Add To Array(Log, entry), Completed -> Done.
+func _take_or_stay() -> Dictionary:
+	return _script(
 		_loop_nodes("loop", "array", "entries") + [
 			_line("Pick", ["take", "stay"]),
 			_node("logArray", "getIntArray", {"variable": "log", "isGlobal": true}), _node("log", "addToIntArray"),
@@ -146,14 +175,6 @@ func _test_unconnected_option_in_loop_body(rollback: bool) -> void:
 			_flow("0", "", "loop"), _flow("loop", "loopBody", "Pick"), _flow("Pick", "take", "log"), _flow("loop", "completed", "Done"),
 			_data("logArray", "integer-array-", "log", "integer-array-2"), _entry_edge("loop", "array", "log", "integer-3")],
 		[_entries("entries", "array", [1, 2])])
-	var component = _start({"main.json": main}, rollback)
-	var steps := []
-	for option in ["stay", "take", "stay", "take"]:
-		component.select_option(option)
-		steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
-	_expect("%s: a choice with nothing connected keeps its line inside a loop body" % _mode(rollback), [steps, errors],
-		[[[["main", "Pick"], [], 1], [["main", "Pick"], [1], 1], [["main", "Pick"], [1], 1], [["main", "Done"], [1, 2], 0]], []])
-	_dispose(component)
 
 
 ## The same line in a script called from a For Each body: the called script's loop finishes
