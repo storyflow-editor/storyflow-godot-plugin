@@ -12,6 +12,8 @@ extends SceneTree
 ##   P5  The Image, Character and Audio outputs give what the line showed, not a new evaluation.
 ##   P6  Play Audio's audio output gives the audio it plays.
 ##   P7  Going back to a line keeps what it showed.
+##   P8  Get and Set Character Var wired from a Dialogue's Character output take that output, not
+##       another of the node's outputs.
 ##
 ## Graphs are written in the exported JSON dialect and go through the importer.
 
@@ -39,6 +41,7 @@ func _initialize() -> void:
 	_test_outputs()
 	_test_play_audio_output()
 	_test_go_back()
+	_test_character_var_from_dialogue()
 	print("Dialogue input pins: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -222,6 +225,42 @@ func _test_go_back() -> void:
 
 
 # =============================================================================
+# P8. Character Var nodes wired from a Dialogue's Character output
+# =============================================================================
+
+func _test_character_var_from_dialogue() -> void:
+	# main: Start -> line(Character pin <- global `who` = Alice). Option "next" -> Set Character Var
+	# (character <- line's Character output, Title = Queen) -> Set String(note = Get Character Var
+	# (character <- line's Character output, Title)) -> echo. The node picks Bob and img_picked, so
+	# reading the wrong output names someone else or nobody.
+	var line := _speaker_line("line")
+	line.choices = [{"id": "next", "text": "Next"}]
+	var component = _start(_script([line, _node("echo", "dialogue", {"text": "Echo", "choices": []}),
+			_node("who", "getCharacter", {"variable": "who", "isGlobal": true}),
+			_node("write", "setCharacterVar", {"characterPath": FX.BOB_KEY, "variable": "Title", "variableType": "string", "value": "Queen"}),
+			_node("read", "getCharacterVar", {"characterPath": FX.BOB_KEY, "variable": "Title", "variableType": "string"}),
+			_node("keep", "setString", {"variable": "note"})],
+		[_flow("0", "", "line"), _data("who", "character-", "line", "character-character-ref"),
+			_flow("line", "next", "write"), _flow("write", "1", "keep"), _flow("keep", "1", "echo"),
+			_data("line", "image-image-out", "echo", "image-image-ref"),
+			_data("line", "character-character-out", "write", "character-character-input"),
+			_data("line", "character-character-out", "read", "character-character-input"),
+			_data("read", "string-", "keep", "string-2")],
+		[_variable("note", "string", "")]), {"who": _variable("who", "character", FX.ALICE_KEY)}, false,
+		{FX.ALICE_KEY: _titled("Alice", "Knight"), FX.BOB_KEY: _titled("Bob", "Doctor")})
+	component.select_option("next")
+	_expect("P8 Set and Get Character Var take the Dialogue's Character output",
+		[component.get_current_dialogue().node_id, component.get_character_variable(FX.ALICE_KEY, "Title").get_string(),
+			component.get_character_variable(FX.BOB_KEY, "Title").get_string(), component.get_string_variable("note"), errors],
+		["echo", "Queen", "Doctor", "Queen", []])
+	_dispose(component)
+
+
+func _titled(name: String, title: String) -> Dictionary:
+	return {"name": name, "image": "", "variables": {"Title": {"name": "Title", "type": "string", "value": title}}}
+
+
+# =============================================================================
 # The exported JSON dialect
 # =============================================================================
 
@@ -267,12 +306,13 @@ func _data(source: String, output: String, target: String, input: String) -> Dic
 # Harness
 # =============================================================================
 
-func _start(main: Dictionary, globals: Dictionary = {}, rollback: bool = false):
+func _start(main: Dictionary, globals: Dictionary = {}, rollback: bool = false, characters: Dictionary = {}):
+	if characters.is_empty():
+		characters = {FX.ALICE_KEY: {"name": "Alice", "image": "", "variables": {}}, FX.BOB_KEY: {"name": "Bob", "image": "", "variables": {}}}
 	var payload := {"version": "1.0", "startupScript": "main.json",
 		"metadata": {"dialogueRollback": {"version": 1, "enabled": rollback, "historyLimit": 100}},
 		"scripts": {"main.json": main}, "globalVariables": globals,
-		"characters": {"characters": {FX.ALICE_KEY: {"name": "Alice", "image": "", "variables": {}},
-			FX.BOB_KEY: {"name": "Bob", "image": "", "variables": {}}}},
+		"characters": {"characters": characters},
 		"characterIndex": FX.index_payload()}
 	var project = Importer.new().import_project_from_json(JSON.parse_string(JSON.stringify(payload)))
 	manager.set_project(project)
