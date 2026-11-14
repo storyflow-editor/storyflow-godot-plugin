@@ -930,6 +930,11 @@ func evaluate_string_from_node(node_id: String, source_handle: String = "") -> S
 			# image input first, then the dropdown value (matches HTML runtime).
 			result = evaluate_string_input(node_id, StoryFlowHandles.IN_IMAGE_INPUT, _get_data_string(data, "value"))
 
+		StoryFlowTypes.NodeType.PLAY_AUDIO:
+			# As an audio source the node exposes the audio it plays: connected
+			# audio input first, then the dropdown value (matches HTML runtime).
+			result = evaluate_string_input(node_id, StoryFlowHandles.IN_AUDIO_INPUT, _get_data_string(data, "value"))
+
 		StoryFlowTypes.NodeType.DIALOGUE:
 			# The Image, Character and Audio outputs give what the line showed, or what it would
 			# show when it was never shown (the HTML runtime's _cachedImage etc.). Those values

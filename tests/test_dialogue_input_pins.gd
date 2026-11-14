@@ -10,7 +10,8 @@ extends SceneTree
 ##   P4  The pins are evaluated when the line is entered and kept when it is shown again: after an
 ##       option whose Set node changed the variable, at a dead end and through a variable re-render.
 ##   P5  The Image, Character and Audio outputs give what the line showed, not a new evaluation.
-##   P6  Going back to a line keeps what it showed.
+##   P6  Play Audio's audio output gives the audio it plays.
+##   P7  Going back to a line keeps what it showed.
 ##
 ## Graphs are written in the exported JSON dialect and go through the importer.
 
@@ -36,6 +37,7 @@ func _initialize() -> void:
 	_test_picked()
 	_test_kept_on_render()
 	_test_outputs()
+	_test_play_audio_output()
 	_test_go_back()
 	print("Dialogue input pins: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -177,7 +179,19 @@ func _test_outputs() -> void:
 
 
 # =============================================================================
-# P6. Going back
+# P6. Play Audio's output
+# =============================================================================
+
+func _test_play_audio_output() -> void:
+	# main: Start -> Play Audio(aud_play) -> line, whose Audio pin is wired from Play Audio's output.
+	var component = _start(_script([_speaker_line("line"), _node("play", "playAudio", {"value": "aud_play"})],
+		[_flow("0", "", "play"), _flow("play", "output", "line"), _data("play", "audio-audio-output", "line", "audio-audio-ref")]))
+	_expect("P6 Play Audio's output gives the audio it plays", [component.get_current_dialogue().audio_key, errors], ["aud_play", []])
+	_dispose(component)
+
+
+# =============================================================================
+# P7. Going back
 # =============================================================================
 
 func _test_go_back() -> void:
@@ -196,12 +210,12 @@ func _test_go_back() -> void:
 	component.select_option("on")
 	var back: Dictionary = component.go_back()
 	var dialogue = component.get_current_dialogue()
-	_expect("P6 going back shows the line as it was shown",
+	_expect("P7 going back shows the line as it was shown",
 		[back.get("ok"), dialogue.node_id, dialogue.character.name if dialogue.character else null, component.get_current_speaker_path(), dialogue.image_key],
 		[true, "echo", "Alice", FX.ALICE_KEY, "img_wired"])
 	component.select_option("stay")
 	dialogue = component.get_current_dialogue()
-	_expect("P6 the line shown again after going back still keeps what it showed",
+	_expect("P7 the line shown again after going back still keeps what it showed",
 		[dialogue.node_id, dialogue.character.name if dialogue.character else null, dialogue.image_key, dialogue.audio_key, errors],
 		["echo", "Alice", "img_wired", "aud_wired", []])
 	_dispose(component)
