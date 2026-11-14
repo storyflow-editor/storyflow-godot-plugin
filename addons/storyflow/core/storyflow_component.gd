@@ -2614,16 +2614,21 @@ func _handle_run_script(node: Dictionary) -> void:
 			else:
 				# Scalar parameters use "{type}-param-{id}" handle suffix
 				var handle_suffix := param_type + "-param-" + param_id
+				if param_type == "map":
+					# Map parameters use the handle carrying the declared key and value types,
+					# "map-{keyType}-{valueType}-param-{id}", as the editor builds it. A missing
+					# type is "string", the editor's default (Unreal does the same).
+					var key_type := str(param.get("keyType", "")) if str(param.get("keyType", "")) != "" else "string"
+					var value_type := str(param.get("valueType", "")) if str(param.get("valueType", "")) != "" else "string"
+					handle_suffix = StoryFlowHandles.in_map(key_type, value_type, "param-" + param_id)
 				# Nothing wired passes the type's empty value (HTML getTypedInput); an unwired map
 				# passes nothing and the called script keeps its declared map
 				if param_type == "map" and _context.current_script.find_input_edge(node["id"], handle_suffix).is_empty():
 					continue
 
 				if param_type == "map":
-					# Map parameters resolve by EXPLICIT handle ("map-param-{id}"):
-					# the editor's scriptInterface carries no key/value types for
-					# map params, so unlike map op handles none are baked into the
-					# handle ID. Maps cross the call boundary BY VALUE (HTML's
+					# Map parameters resolve by the K/V handle built above. Maps
+					# cross the call boundary BY VALUE (HTML's
 					# getTypedInput hands over `new Map(...)`): snapshot the
 					# entries so the callee's variable never aliases the caller's.
 					# Wired-but-unresolved passes an empty map (HTML's getMapInput

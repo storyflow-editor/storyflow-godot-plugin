@@ -20,6 +20,8 @@ extends SceneTree
 ##   G13 A walk that runs out of connections inside a called script, before that script shows a line,
 ##       ends the script there, as if nothing were connected after its Run Script: the line the walk
 ##       started from comes back and takes input, and a For Each around the call moves on.
+##   G14 A map wired into a Run Script parameter reaches the called script over the handle that
+##       carries the parameter's key and value types; unwired, the called script keeps its map.
 ##   G9  A local and a global that share an id (the export derives ids from names): the node's
 ##       isGlobal flag alone picks the scope, for reads, writes and the change event.
 ##
@@ -48,6 +50,7 @@ func _initialize() -> void:
 	_test_scope_follows_the_flag()
 	_test_flow_and_script_entry_errors()
 	_test_unwired_parameters()
+	_test_wired_map_parameter()
 	_test_diagnostics()
 	for rollback in [false, true]:
 		for loop_kind in ["array", "map"]:
@@ -370,6 +373,33 @@ func _test_unwired_parameters() -> void:
 	_expect("G11 an unwired map parameter leaves the declared map",
 		component._context.local_variables["map"].value.get_map().size(), 1)
 	_dispose(component)
+
+
+# =============================================================================
+# G14. A wired map parameter
+# =============================================================================
+
+func _test_wired_map_parameter() -> void:
+	# main: Run Script(sub, Prices = main's Prices) -> Done. sub: line S, Prices declared {a: 1}.
+	var types := {"keyType": "string", "valueType": "integer"}
+	var parameters := [_with({"id": "p_map", "name": "prices", "type": "map"}, types)]
+	var inputs := [_variable("prices", "map", [{"key": "a", "value": 1}], _with({"isInput": true}, types))]
+	for wired in [true, false]:
+		var main := _script(
+			[_node("prices", "getMap", _with({"variable": "prices"}, types)),
+				_node("call", "runScript", {"script": "sub.json", "scriptInterface": {"parameters": parameters}})],
+			[_flow("0", "", "call")] + ([_data("prices", "map-string-integer-", "call", "map-string-integer-param-p_map")] if wired else []),
+			[_variable("prices", "map", [{"key": "b", "value": 2}, {"key": "c", "value": 3}], types)])
+		var component = _start({"main.json": main, "sub.json": _script([_line("S")], [_flow("0", "", "S")], inputs)})
+		var passed := {}
+		var entries: Dictionary = component._context.local_variables["prices"].value.get_map()
+		for key in entries:
+			passed[key] = entries[key].get_int()
+		if wired:
+			_expect("G14 a wired map parameter reaches the called script", [_line_id(component), passed, errors], ["S", {"b": 2, "c": 3}, []])
+		else:
+			_expect("G14 an unwired map parameter leaves the called script's map", [_line_id(component), passed, errors], ["S", {"a": 1}, []])
+		_dispose(component)
 
 
 # =============================================================================

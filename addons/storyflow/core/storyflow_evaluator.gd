@@ -1536,9 +1536,9 @@ func resolve_map_input(node: Dictionary, option_id: String) -> Dictionary:
 
 ## [method resolve_map_input] with an EXPLICIT target handle suffix instead of
 ## one built from the node's keyType/valueType data. Needed for runScript map
-## parameters, whose handles ("map-param-{id}") carry no K/V types — the
-## editor's scriptInterface does not bake them in (mirrors the Unreal port's
-## ResolveMapInputVariableByHandle). Same result contract as resolve_map_input.
+## parameters, whose handles ("map-{keyType}-{valueType}-param-{id}") take their
+## K/V types from the parameter, not from the node's data (mirrors the Unreal
+## port's ResolveMapInputVariableByHandle). Same result contract as resolve_map_input.
 func resolve_map_input_by_handle(node: Dictionary, handle_suffix: String) -> Dictionary:
 	var unresolved := {"map": null, "kind": MAP_SOURCE_UNRESOLVED, "is_global": false, "variable": {}}
 	if not _context or not _context.current_script or node.is_empty():

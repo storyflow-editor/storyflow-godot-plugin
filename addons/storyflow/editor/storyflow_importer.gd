@@ -791,12 +791,18 @@ func _parse_node_data(type_string: String, node_obj: Dictionary) -> Dictionary:
 			var params: Array = []
 			for p in iface["parameters"]:
 				if p is Dictionary:
-					params.append({
+					var param := {
 						"id": p.get("id", ""),
 						"name": p.get("name", ""),
 						"type": p.get("type", ""),
 						"isArray": p.get("isArray", false),
-					})
+					}
+					# A map parameter's key and value types are baked into its handle
+					if p.has("keyType"):
+						param["keyType"] = p["keyType"]
+					if p.has("valueType"):
+						param["valueType"] = p["valueType"]
+					params.append(param)
 			data["scriptParameters"] = params
 		if iface.has("outputs"):
 			var outputs: Array = []
