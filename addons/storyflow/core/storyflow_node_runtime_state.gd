@@ -39,6 +39,17 @@ var loop_value: StoryFlowVariant = null
 ## Data Asset map snapshots contain literal keys and already resolved string values.
 var loop_text_is_resolved: bool = false
 
+## A Dialogue node's Image, Audio and Character as its line last showed them: each pin's wired
+## value, else the value picked in the node. Evaluated when the line is entered through an edge,
+## kept when the same line is shown again, and given by the node's outputs.
+## [member dialogue_character] is what the Character output gives (the wired value, else the
+## speaker); [member dialogue_speaker] is the record key it resolved to, or the path.
+var has_dialogue_media: bool = false
+var dialogue_image: String = ""
+var dialogue_audio: String = ""
+var dialogue_character: String = ""
+var dialogue_speaker: String = ""
+
 ## Output variable values from RunScript return (variable_id → StoryFlowVariant).
 var output_values: Dictionary = {}
 

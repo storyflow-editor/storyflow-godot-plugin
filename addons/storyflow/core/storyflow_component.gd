@@ -2474,6 +2474,10 @@ func _handle_dialogue(node: Dictionary) -> void:
 	# type default — the one render the gate was authored for.
 	_context.restore_live_loop_outputs()
 
+	# The Image, Audio and Character pins are evaluated on a fresh entry and kept when the same
+	# line is shown again (after a Set node, an option's dead end), as the HTML runtime caches them.
+	var media := _dialogue_media(node, is_fresh_entry)
+
 	# Build dialogue state
 	_context.current_dialogue_state = _build_dialogue_state(node)
 	_context.is_waiting_for_input = true
@@ -2484,7 +2488,7 @@ func _handle_dialogue(node: Dictionary) -> void:
 	#   Has image → emit background_image_changed with the image key
 	#   No image + imageReset=true → emit with empty string to clear
 	#   No image + imageReset=false → do nothing (previous background persists)
-	var dialogue_image_key: String = data.get("image", "")
+	var dialogue_image_key: String = media.dialogue_image
 	if dialogue_image_key != "":
 		_sf_trace('IMAGE "%s"' % dialogue_image_key)
 		background_image_changed.emit(dialogue_image_key)
@@ -4455,15 +4459,14 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	var mgr := get_manager()
 	var project: StoryFlowProject = mgr.get_project() if mgr else null
 
+	# The line's Image, Audio and Character, as its pins gave them on entry
+	var media := _dialogue_media(dialogue_node)
+
 	# IMPORTANT: Resolve character FIRST so {Character.Name} interpolation works
-	var character_path: String = data.get("character", "")
-	# Id-first speaker resolution (characters engine contract §4): characterRefId through
-	# the bridge — NODE lane, so the context's latch pair — with the path field as the
-	# fall-back, returned verbatim so the pre-P4 lines below behave byte-identically.
-	if mgr:
-		character_path = StoryFlowCharacter.resolve_character_ref(
-			_context.character_id_bridge, mgr.get_runtime_characters(),
-			str(data.get("characterRefId", "")), character_path, _context)
+	# Id-first speaker resolution (characters engine contract §4), done with the pin: a wired
+	# value through the bridge, else characterRefId with the path field as the fall-back,
+	# returned verbatim so the pre-P4 lines below behave byte-identically.
+	var character_path: String = media.dialogue_speaker
 	if character_path != "" and mgr:
 		var character: StoryFlowCharacter = mgr.get_runtime_character(character_path)
 		if character:
@@ -4510,7 +4513,7 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	state.text = _text.interpolate(_text.get_string(text_key, language_code))
 
 	# Resolve image asset with persistence logic
-	var image_key: String = data.get("image", "")
+	var image_key: String = media.dialogue_image
 	if image_key != "":
 		state.image_key = image_key
 		state.image = _resolve_image_asset(image_key, project, null)
@@ -4532,7 +4535,7 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 				state.image = _context.persistent_image_texture
 
 	# Resolve audio asset
-	var audio_key: String = data.get("audio", "")
+	var audio_key: String = media.dialogue_audio
 	if audio_key != "":
 		state.audio_key = audio_key
 		state.audio = _audio.resolve_audio_asset(audio_key, _context.current_script, mgr)
@@ -4591,6 +4594,14 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	state.audio_allow_skip = audio_advance and data.get("audioAllowSkip", false)
 
 	return state
+
+## The Dialogue node's Image, Audio and Character as its line shows them, kept on the node's
+## state: evaluated when [param fresh] or never evaluated, else the values of the last entry.
+func _dialogue_media(dialogue_node: Dictionary, fresh: bool = false) -> StoryFlowNodeRuntimeState:
+	var media := _context.get_node_state(dialogue_node.get("id", ""))
+	if (fresh or not media.has_dialogue_media) and _evaluator:
+		_evaluator.evaluate_dialogue_media(dialogue_node, media)
+	return media
 
 # =============================================================================
 # String Resolution

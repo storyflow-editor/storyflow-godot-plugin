@@ -8,6 +8,7 @@ const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_d
 const StoryFlowExecutionContext = preload("res://addons/storyflow/core/storyflow_execution_context.gd")
 const StoryFlowHandles = preload("res://addons/storyflow/core/storyflow_handles.gd")
 const StoryFlowLocalization = preload("res://addons/storyflow/core/storyflow_localization.gd")
+const StoryFlowNodeRuntimeState = preload("res://addons/storyflow/core/storyflow_node_runtime_state.gd")
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
@@ -928,6 +929,24 @@ func evaluate_string_from_node(node_id: String, source_handle: String = "") -> S
 			# As an image source the node exposes the image it sets: connected
 			# image input first, then the dropdown value (matches HTML runtime).
 			result = evaluate_string_input(node_id, StoryFlowHandles.IN_IMAGE_INPUT, _get_data_string(data, "value"))
+
+		StoryFlowTypes.NodeType.DIALOGUE:
+			# The Image, Character and Audio outputs give what the line showed, or what it would
+			# show when it was never shown (the HTML runtime's _cachedImage etc.). Those values
+			# already passed this ladder's tail, or are asset keys and character references.
+			var media := _context.get_node_state(node_id)
+			if not media.has_dialogue_media:
+				media = StoryFlowNodeRuntimeState.new()
+				evaluate_dialogue_media(node, media)
+			if source_handle.ends_with(StoryFlowHandles.OUT_IMAGE_OUT):
+				result = media.dialogue_image
+			elif source_handle.ends_with(StoryFlowHandles.OUT_CHARACTER_OUT):
+				result = media.dialogue_character
+			elif source_handle.ends_with(StoryFlowHandles.OUT_AUDIO_OUT):
+				result = media.dialogue_audio
+			else:
+				_context.resolution_failures += 1
+			result_is_resolved = true
 
 		StoryFlowTypes.NodeType.GET_AUDIO, \
 		StoryFlowTypes.NodeType.SET_AUDIO:
@@ -1943,6 +1962,31 @@ func evaluate_option_visibility(option_data: Dictionary, node_id: String) -> boo
 
 	# Evaluate the visibility
 	return evaluate_boolean_from_node(source_id, edge.get("source_handle", ""))
+
+
+## Evaluate a Dialogue node's Image, Audio and Character pins into [param media]: each pin's
+## wired value first, else the value picked in the node (the HTML runtime's dialogue handler,
+## getImageInput / getAudioInput / getCharacterInput on 'image-image-ref', 'audio-audio-ref' and
+## 'character-character-ref'). The speaker resolves as a Character pin does elsewhere: a wired
+## value through the id bridge, which wins outright; the picked characterRefId first, else the
+## picked path. The Character output gives the wired value as it came, else the speaker.
+func evaluate_dialogue_media(dialogue_node: Dictionary, media: StoryFlowNodeRuntimeState) -> void:
+	var node_id: String = dialogue_node.get("id", "")
+	var data: Dictionary = dialogue_node.get("data", {})
+	media.dialogue_image = evaluate_string_input(node_id, StoryFlowHandles.IN_IMAGE_REF, str(data.get("image", "")))
+	media.dialogue_audio = evaluate_string_input(node_id, StoryFlowHandles.IN_AUDIO_REF, str(data.get("audio", "")))
+	var edge := _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_CHARACTER_REF)
+	var source_node := _evaluation_node(edge.get("source", "")) if not edge.is_empty() else {}
+	if not source_node.is_empty():
+		media.dialogue_character = evaluate_string_from_node(source_node.get("id", ""), edge.get("source_handle", ""))
+		media.dialogue_speaker = StoryFlowCharacter.resolve_character_key(
+			_context.character_id_bridge, _characters, media.dialogue_character, _context)
+	else:
+		media.dialogue_speaker = StoryFlowCharacter.resolve_character_ref(
+			_context.character_id_bridge, _characters,
+			str(data.get("characterRefId", "")), str(data.get("character", "")), _context)
+		media.dialogue_character = media.dialogue_speaker
+	media.has_dialogue_media = true
 
 
 # =============================================================================
