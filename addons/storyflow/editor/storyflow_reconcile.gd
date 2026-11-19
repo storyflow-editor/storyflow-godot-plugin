@@ -574,22 +574,26 @@ static func leftovers_note(count: int) -> String:
 
 ## What syncs from before the ownership record left in [param output_dir], which no sync can
 ## attribute: every StoryFlow script file anywhere in it ([method _script_in]) whose name is no
-## sidecar's and that the contents list of the build the last sync published does not name, then
-## every file in its images, audio and media folders that no current media path flattens to. Neither
-## is a file the record holds or leaves alone or an image used in place, and none is ever where a sync
-## never writes a file of its kind.
+## sidecar's and that the contents list of the build the last sync published does not name, then,
+## when the output folder is a dedicated one, every file in its images, audio and media folders that
+## no current media path flattens to. Neither is a file the record holds or leaves alone or an image
+## used in place, and none is ever where a sync never writes a file of its kind.
+##
+## An output folder that is res://, holds res:// or holds StoryFlow Editor's project, its content
+## folder with it, is no dedicated one: its images, audio and media folders can be the user's own art,
+## which nothing tells from a sync's copies, so no media there is ever a leftover.
 ##
 ## Each is [code]{ kind, file, path, paired_with, used_by, unreadable }[/code], scripts then media,
 ## each kind by [code]path[/code], the file's path in the output folder. The last three are left empty
 ## here: see [method preview_leftovers].
 ##
 ## Never any other JSON, a hidden file, Godot's .import and .uid files, anything in res://addons or
-## .godot, nor anything in a folder below the output folder that holds project.json, the metadata or
-## a .storyflow file: another sync's output folder, a build folder or a StoryFlow Editor project. None
-## when the output folder has no metadata or no contents list that can be read: nothing then tells
-## what is current ([method why_leftovers_are_unknown]). Every reconciling sync counts them: it reads
-## the metadata, project.json and the text of each .json it would list, never a current script and
-## never a resource.
+## .godot or in StoryFlow Editor's content folder, nor anything in a folder below the output folder
+## that holds project.json, the metadata or a .storyflow file: another sync's output folder, a build
+## folder or a StoryFlow Editor project. None when the output folder has no metadata or no contents
+## list that can be read: nothing then tells what is current ([method why_leftovers_are_unknown]).
+## Every reconciling sync counts them: it reads the metadata, project.json and the text of each .json
+## it would list, never a current script and never a resource.
 static func find_leftovers(output_dir: String) -> Array[Dictionary]:
 	var leftovers: Array[Dictionary] = []
 	var meta := ImporterScript._read_import_meta(output_dir)
@@ -611,12 +615,14 @@ static func find_leftovers(output_dir: String) -> Array[Dictionary]:
 			flattened[media_path.replace("\\", "/").get_file().to_lower()] = true
 
 	var scripts: Array = []
-	_json_files(output_dir, "", scripts)
+	var projects: Array = []
+	_walk(output_dir, "", scripts, projects)
 	var media: Array = []
-	for kind_folder in MEDIA_FOLDERS:
-		for name in _media_files(output_dir.path_join(kind_folder)):
-			if not flattened.has(name.to_lower()):
-				media.append(kind_folder.path_join(name))
+	if projects.is_empty() and not _holds_the_project(output_dir):
+		for kind_folder in MEDIA_FOLDERS:
+			for name in _media_files(output_dir.path_join(kind_folder)):
+				if not flattened.has(name.to_lower()):
+					media.append(kind_folder.path_join(name))
 	for found in [[KIND_SCRIPT, scripts], [KIND_MEDIA, media]]:
 		var relatives: Array = found[1]
 		relatives.sort()
@@ -821,12 +827,14 @@ static func _held_files(meta: Dictionary) -> Dictionary:
 	return files
 
 
-## The path in [param output_dir] of every .json file in its folder [param relative] (empty for the
-## output folder) and below, added to [param found]: none in a hidden folder or one never searched
-## ([constant NEVER_SEARCHED]), and none in a folder below the output folder that holds project.json,
-## the metadata or a .storyflow file, which is another sync's output folder, a build folder or a
-## StoryFlow Editor project.
-static func _json_files(output_dir: String, relative: String, found: Array) -> void:
+## Walk the folder [param relative] of [param output_dir] (empty for the output folder) and below:
+## the path in the output folder of every .json file goes into [param scripts], and every folder that
+## is StoryFlow Editor's project, its .storyflow file beside its content folder, into
+## [param projects]. Nothing in a hidden folder or one never searched ([constant NEVER_SEARCHED]),
+## in a project's content folder, or in a folder below the output folder that holds project.json, the
+## metadata or a .storyflow file, which is another sync's output folder, a build folder or a StoryFlow
+## Editor project.
+static func _walk(output_dir: String, relative: String, scripts: Array, projects: Array) -> void:
 	var folder_path := output_dir if relative.is_empty() else output_dir.path_join(relative)
 	if _never_searched(folder_path):
 		return
@@ -845,13 +853,24 @@ static func _json_files(output_dir: String, relative: String, found: Array) -> v
 				files.append(name)
 		name = dir.get_next()
 	dir.list_dir_end()
+	var editor_project := files.any(func(file_name): return file_name.get_extension().to_lower() == "storyflow") \
+		and folders.any(func(folder): return folder.to_lower() == "content")
+	if editor_project:
+		projects.append(folder_path)
 	if not relative.is_empty() and files.any(_marks_a_project):
 		return
 	for file_name in files:
 		if file_name.get_extension().to_lower() == "json":
-			found.append(relative.path_join(file_name))
+			scripts.append(relative.path_join(file_name))
 	for folder in folders:
-		_json_files(output_dir, relative.path_join(folder), found)
+		if not (editor_project and folder.to_lower() == "content"):
+			_walk(output_dir, relative.path_join(folder), scripts, projects)
+
+
+## True when [param output_dir] is res:// or holds it: the whole Godot project, the user's own art
+## with it.
+static func _holds_the_project(output_dir: String) -> bool:
+	return _canonical(output_dir) == _canonical("res://") or _is_inside("res://", output_dir)
 
 
 ## True when [param folder] is one Clean Up Leftovers never searches ([constant NEVER_SEARCHED]) or is

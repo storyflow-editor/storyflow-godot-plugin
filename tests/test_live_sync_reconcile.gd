@@ -56,9 +56,8 @@ extends SceneTree
 ##      current media path flattens to.
 ##   C2 Never a leftover: sidecars, the metadata, project.json, Godot's .import and .uid files, hidden
 ##      files, files outside those shapes, a .json that is no StoryFlow script, what the record holds,
-##      another sync's output folder, a build folder or a StoryFlow Editor project inside the output
-##      folder, anything outside it. Sidecar names compare as the importer's sweep compares them, so
-##      the two never disagree.
+##      another sync's output folder or a build folder inside the output folder, anything outside it.
+##      Sidecar names compare as the importer's sweep compares them, so the two never disagree.
 ##   C3 Each reconciling sync counts the leftovers and names the command, in its report and the
 ##      dock; a sync that reconciles nothing counts none.
 ##   C4 A leftover script pairs with the one current script it shares a node id other than "0"
@@ -77,7 +76,10 @@ extends SceneTree
 ##   C9 After a sync from an older StoryFlow Editor, or one whose contents list can't be read, the
 ##      dock says nothing can be told yet and asks for a sync from a newer StoryFlow Editor.
 ##   C10 With the output folder at res://, res://addons and .godot are never searched and only
-##       StoryFlow scripts are leftovers: never an add-on's file nor the user's own JSON.
+##       StoryFlow scripts are leftovers: never an add-on's file, the user's own JSON or any media.
+##   C11 Media are leftovers only in a dedicated output folder: never in one holding StoryFlow
+##       Editor's project, its content folder with it, or holding res://. Nothing of that project is
+##       a leftover.
 ##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
@@ -284,6 +286,7 @@ func _initialize() -> void:
 	_test_a_record_that_cant_be_written_is_reported()
 	_test_an_older_sync_asks_for_a_newer_one()
 	_test_an_output_at_the_project_root_offers_only_scripts()
+	_test_media_only_from_a_dedicated_output()
 
 	_test_old_script_path_starts_the_moved_script()
 	_test_run_script_into_a_moved_script()
@@ -2304,9 +2307,9 @@ func _test_leftovers_are_found() -> void:
 
 ## C2: a leftover is a file of a shape syncs write that no sync accounts for, a script one only when
 ## it is a StoryFlow script. Nothing else ever is, and nothing in a folder below the output folder
-## that is another sync's output folder, a build folder or a StoryFlow Editor project, nor anything
-## outside it. Sidecar names are compared as the importer's sweep compares them: the leftover scripts
-## are exactly what the sweep would load.
+## that is another sync's output folder or a build folder (StoryFlow Editor's project is C11's), nor
+## anything outside it. Sidecar names are compared as the importer's sweep compares them: the leftover
+## scripts are exactly what the sweep would load.
 func _test_what_is_never_a_leftover() -> void:
 	var build := _temp("c2/build")
 	var out := _temp("c2/out")
@@ -2320,10 +2323,9 @@ func _test_what_is_never_a_leftover() -> void:
 		"images/bg.png.import", "images/bg.png.uid", ".hidden/old.json", "images/.old.png",
 		# Not where a sync writes a file of its kind
 		"notes.txt", "old.png", "art/old.png", "images/sub/old.png", "scripts/old.txt",
-		# Another sync's output folder inside this one, a build folder and a StoryFlow Editor project
+		# Another sync's output folder inside this one, and a build folder
 		"chapter2/project.json", "chapter2/" + META_NAME, "chapter2/scripts/x.json",
 		"exports/build/project.json", "exports/build/scripts/y.json",
-		"sf/game.storyflow", "sf/dialogue-tags.json", "sf/content/data/z.json", "sf/build/scripts/main.json",
 	]:
 		_write_text(out.path_join(relative), JSON.stringify(_script_json("")) if relative.get_extension() == "json" else "{}")
 	_write_text(_temp("c2/elsewhere").path_join("scripts/w.json"), JSON.stringify(_script_json("")))
@@ -2789,9 +2791,10 @@ func _check_an_older_sync_asks_for_a_newer_one(dock, out: String) -> void:
 
 ## C10: with the output folder set to res:// itself, the whole project is in it. Only StoryFlow
 ## scripts are leftovers there: res://addons is never searched, so an add-on's file is never one even
-## shaped like a script, and the user's own JSON never is one, while a real leftover script is. This
-## writes project.json and the metadata at res://, so it runs only when res:// holds neither, and
-## removes everything it wrote after, however the checks end.
+## shaped like a script, the user's own JSON never is one, and no media is, not even an image under
+## res://images that nothing names, while a real leftover script is. This writes project.json and the
+## metadata at res://, so it runs only when res:// holds neither, and removes everything it wrote
+## after, however the checks end, res://images too when it made that folder.
 func _test_an_output_at_the_project_root_offers_only_scripts() -> void:
 	var root_files := ["res://project.json", "res://" + META_NAME]
 	if root_files.any(func(file): return FileAccess.file_exists(file)):
@@ -2800,16 +2803,22 @@ func _test_an_output_at_the_project_root_offers_only_scripts() -> void:
 	var stamp := _inside_root.get_file().trim_prefix("_live_sync_reconcile_tmp_")
 	var mine := "res://_sf_leftovers_test_%s" % stamp
 	var add_on := "res://addons/_sf_leftovers_test_%s" % stamp
-	_check_an_output_at_the_project_root(mine, add_on)
+	var art := "res://images/_sf_leftovers_test_%s.png" % stamp
+	var had_images := DirAccess.dir_exists_absolute(_global("res://images"))
+	_check_an_output_at_the_project_root(mine, add_on, art)
 	for file in root_files:
 		DirAccess.remove_absolute(_global(file))
 	_rm_rf(_global(mine))
 	_rm_rf(_global(add_on))
+	DirAccess.remove_absolute(_global(art))
+	if not had_images:
+		DirAccess.remove_absolute(_global("res://images"))
 	_check("C10 everything it wrote at res:// is gone", not root_files.any(func(file): return FileAccess.file_exists(file))
-		and not DirAccess.dir_exists_absolute(_global(mine)) and not DirAccess.dir_exists_absolute(_global(add_on)))
+		and not DirAccess.dir_exists_absolute(_global(mine)) and not DirAccess.dir_exists_absolute(_global(add_on))
+		and not FileAccess.file_exists(art) and DirAccess.dir_exists_absolute(_global("res://images")) == had_images)
 
 
-func _check_an_output_at_the_project_root(mine: String, add_on: String) -> void:
+func _check_an_output_at_the_project_root(mine: String, add_on: String, art: String) -> void:
 	var current := mine.path_join("current.json")
 	var leftover := mine.path_join("old.json")
 	var users_own := mine.path_join("settings.json")
@@ -2818,6 +2827,7 @@ func _check_an_output_at_the_project_root(mine: String, add_on: String) -> void:
 	_write_text(leftover, JSON.stringify(_script_json("")))
 	_write_text(users_own, JSON.stringify({"volume": 3}))
 	_write_text(add_on_file, JSON.stringify(_script_json("")))
+	_write_png(art, Color(0.7, 0.2, 0.2))
 	_write_text("res://project.json", JSON.stringify({"projectId": PROJECT_ID,
 		"contents": {"scripts": [{"path": current.trim_prefix("res://"), "id": MAIN_ID}], "media": []}}))
 	_write_text("res://" + META_NAME, JSON.stringify({"script_paths": [current.trim_prefix("res://").trim_suffix(".json")]}))
@@ -2827,6 +2837,7 @@ func _check_an_output_at_the_project_root(mine: String, add_on: String) -> void:
 	_check("C10 the user's own JSON never is", not found.has(users_own))
 	_check("C10 nor an add-on's file, even one shaped like a script: res://addons is never searched", not found.has(add_on_file))
 	_check("C10 nor anything in .godot", not found.any(func(file): return file.begins_with("res://.godot")))
+	_check("C10 nor an image under res://images that nothing names: res:// is no dedicated output folder", not found.has(art))
 
 	# An output folder inside res://addons, as a sync set to one would leave it: nothing there is
 	# searched either
@@ -2836,6 +2847,46 @@ func _check_an_output_at_the_project_root(mine: String, add_on: String) -> void:
 	_write_text(synced.path_join("old.json"), JSON.stringify(_script_json("")))
 	var inside := _files_of(ReconcileScript.find_leftovers(synced))
 	_check("C10 an output folder inside res://addons has no leftovers at all (got %s)" % [inside], inside.is_empty())
+
+
+## C11: media are leftovers only in a dedicated output folder. One that holds StoryFlow Editor's
+## project, its .storyflow file beside its content folder, or that is that project's own folder, can
+## keep the user's own art in its images, audio and media folders: none of it is a leftover, and the
+## sync counts the scripts alone. Nothing of the project, its content folder or its build is a
+## leftover either. A dedicated output folder still offers its leftover copy, and one holding res://
+## holds the whole project, as res:// itself does (C10).
+func _test_media_only_from_a_dedicated_output() -> void:
+	var dedicated: Array = _with_leftovers("c11/dedicated")
+	var offered := _files_of(ReconcileScript.find_leftovers(dedicated[1]))
+	_check("C11 a dedicated output folder still offers its leftover copy (got %s)" % [offered],
+		offered.has(dedicated[1].path_join("images/old.png")))
+
+	# StoryFlow Editor's project inside the output folder, its content folder with it
+	var holding: Array = _with_leftovers("c11/holding")
+	var out: String = holding[1]
+	_write_text(out.path_join("sf/game.storyflow"), "{}")
+	for relative in ["sf/dialogue-tags.json", "sf/content/data/z.json", "sf/build/scripts/main.json"]:
+		_write_text(out.path_join(relative), JSON.stringify(_script_json("")))
+	_write_png(out.path_join("sf/content/images/hero.png"), Color(0.3, 0.6, 0.3))
+	var found := _files_of(ReconcileScript.find_leftovers(out))
+	_check("C11 an output folder holding StoryFlow Editor's project offers its leftover scripts, no media and nothing of the project (got %s)" % [found],
+		found == [out.path_join("act1/old/notes.json"), out.path_join("scripts/intro.json")])
+	var report := _reconciled_sync(holding[0], out)
+	_check("C11 and its sync counts the scripts alone (got %s)" % report.get("leftovers"), report.get("leftovers") == 2)
+
+	# The output folder being StoryFlow Editor's project folder itself
+	out = _with_leftovers("c11/own")[1]
+	_write_text(out.path_join("game.storyflow"), "{}")
+	_write_text(out.path_join("content/data/z.json"), JSON.stringify(_script_json("")))
+	found = _files_of(ReconcileScript.find_leftovers(out))
+	_check("C11 an output folder that is StoryFlow Editor's project offers no media and nothing of its content folder (got %s)" % [found],
+		found == [out.path_join("act1/old/notes.json"), out.path_join("scripts/intro.json")])
+
+	# One holding res://, the whole Godot project
+	var above := _global("res://").trim_suffix("/").get_base_dir()
+	_check("C11 an output folder holding res:// holds the project, as res:// itself does, and a dedicated one does not",
+		ReconcileScript._holds_the_project(above) and ReconcileScript._holds_the_project("res://")
+		and not ReconcileScript._holds_the_project(dedicated[1]) and not ReconcileScript._holds_the_project("res://storyflow"))
 
 
 # =============================================================================
