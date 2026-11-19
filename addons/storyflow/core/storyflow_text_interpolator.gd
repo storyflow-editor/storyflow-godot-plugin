@@ -165,7 +165,9 @@ func _field(kind: int, reference: String, field: String) -> Dictionary:
 	var characters: Dictionary = snapshot_characters if snapshot_characters != null else _manager.get_runtime_characters()
 	var bridge: Dictionary = _context.character_id_bridge if snapshot_characters != null else _manager.get_character_id_bridge()
 	var key: String = StoryFlowCharacter.resolve_character_key(bridge, characters, reference, _context)
-	var character: StoryFlowCharacter = characters.get(StoryFlowCharacter.normalize_path(key))
+	# The project's lookup, so a path a character had before it moved in StoryFlow Editor finds it too
+	var project: StoryFlowProject = _manager.get_project()
+	var character: StoryFlowCharacter = project.find_character_in(key, characters) if project else characters.get(StoryFlowCharacter.normalize_path(key))
 	if not character:
 		return {}
 	if StoryFlowCharacter.is_name_token(field):

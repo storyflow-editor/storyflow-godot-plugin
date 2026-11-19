@@ -336,12 +336,9 @@ func get_runtime_characters() -> Dictionary:
 ## before it moved or was renamed in StoryFlow Editor finds that character (the project's
 ## character_aliases), with a warning naming both once.
 func get_runtime_character(character_path: String) -> StoryFlowCharacter:
-	var normalized := StoryFlowCharacter.normalize_path(character_path)
-	var character: StoryFlowCharacter = _runtime_characters.get(normalized, null)
-	if character or not _project:
-		return character
-	var moved := _project.moved_character_key(normalized, _runtime_characters)
-	return _runtime_characters.get(moved) if not moved.is_empty() else null
+	if _project:
+		return _project.find_character_in(character_path, _runtime_characters)
+	return _runtime_characters.get(StoryFlowCharacter.normalize_path(character_path), null)
 
 
 func reset_runtime_characters() -> void:

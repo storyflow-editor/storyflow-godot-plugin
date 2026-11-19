@@ -1652,11 +1652,10 @@ func resolve_map_input_by_handle(node: Dictionary, handle_suffix: String) -> Dic
 			if character_path.is_empty():
 				_context.resolution_failures += 1
 				return unresolved
-			var normalized_path := StoryFlowCharacter.normalize_path(character_path)
-			if not _characters.has(normalized_path):
+			var character := _character_at(character_path)
+			if not character:
 				_context.resolution_failures += 1
 				return unresolved
-			var character: StoryFlowCharacter = _characters[normalized_path]
 			var variable_name: String = source_data.get("variableName", "")
 			if variable_name.is_empty() or not character.variables.has(variable_name):
 				_context.resolution_failures += 1
@@ -2143,13 +2142,12 @@ func _evaluate_character_variable(data: Dictionary, node_id: String = "", expect
 		_context.resolution_failures += 1
 		return StoryFlowVariant.new()
 
-	var normalized_path := StoryFlowCharacter.normalize_path(character_path)
-	if not _characters.has(normalized_path):
+	var character := _character_at(character_path)
+	if not character:
 		push_warning("StoryFlow: Character not found for GetCharacterVar: %s" % character_path)
 		_context.resolution_failures += 1
 		return StoryFlowVariant.new()
 
-	var character: StoryFlowCharacter = _characters[normalized_path]
 	var variable_name: String = data.get("variableName", "")
 
 	if variable_name.is_empty():
@@ -2188,6 +2186,16 @@ func _evaluate_character_variable(data: Dictionary, node_id: String = "", expect
 	push_warning("StoryFlow: Variable '%s' not found on character '%s'" % [variable_name, character_path])
 	_context.resolution_failures += 1
 	return StoryFlowVariant.new()
+
+
+## The character at [param character_path] among the characters this evaluator reads, through the
+## project's lookup (StoryFlowProject.find_character_in), so a path a character had before it moved
+## in StoryFlow Editor finds it too. Without a project, the path's own key alone.
+func _character_at(character_path: String) -> StoryFlowCharacter:
+	var project = _manager.get_project() if is_instance_valid(_manager) else null
+	if project:
+		return project.find_character_in(character_path, _characters)
+	return _characters.get(StoryFlowCharacter.normalize_path(character_path), null)
 
 
 # =============================================================================

@@ -4475,7 +4475,8 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	if character_path != "" and mgr:
 		var character: StoryFlowCharacter = mgr.get_runtime_character(character_path)
 		if character:
-			_current_speaker_path = StoryFlowCharacter.normalize_path(character_path)
+			# Its key now, also when a path it had before it moved in StoryFlow Editor found it
+			_current_speaker_path = character.character_path
 			var char_data := StoryFlowCharacterData.new()
 			# Authored names resolve at read time; player-written names remain literal.
 			char_data.character_path = character_path

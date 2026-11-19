@@ -83,6 +83,10 @@ extends SceneTree
 ##   A7 A script moved and then deleted fails as a deleted script always has: its alias is gone.
 ##   A8 The manager takes only aliases from text to text from the metadata.
 ##   A9 A lookup that finds its item answers before the aliases, however often it is polled.
+##   A10 A character variable holding an old path finds the moved character in every node lane that
+##       looks a character up by path: Get Character Var, its map read, {who.Coins} and
+##       {Character.Coins} in a line, and the line's speaker, recorded under its key now.
+##   A11 Going back to a line spoken through an old path restores it, speaker and all.
 ##
 ## Run from the repository root (import first to build the class cache):
 ##   godot --headless --import
@@ -90,12 +94,15 @@ extends SceneTree
 ## Or: powershell -File tests/run_tests.ps1 -GodotExe <path-to-godot>
 
 const ComponentScript := preload("res://addons/storyflow/core/storyflow_component.gd")
+const Graph := preload("res://tests/data_asset_test_graph.gd")
+const Handles := preload("res://addons/storyflow/core/storyflow_handles.gd")
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const DockScript := preload("res://addons/storyflow/editor/storyflow_editor_dock.gd")
 const ManagerScript := preload("res://addons/storyflow/core/storyflow_manager.gd")
 const PlannerScript := preload("res://addons/storyflow/editor/storyflow_reconcile_planner.gd")
 const ReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
 const SaveScript := preload("res://addons/storyflow/core/storyflow_save_data.gd")
+const Types := preload("res://addons/storyflow/core/storyflow_types.gd")
 const VariantScript := preload("res://addons/storyflow/core/storyflow_variant.gd")
 
 const META_NAME := "storyflow_import_meta.json"
@@ -244,6 +251,8 @@ func _initialize() -> void:
 	_test_moved_then_deleted_script_is_not_found()
 	_test_the_manager_reads_well_formed_aliases_only()
 	_test_lookups_that_find_their_item_skip_the_aliases()
+	_test_character_variable_holding_an_old_path()
+	_test_going_back_to_a_line_spoken_through_an_old_path()
 
 	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
@@ -2434,8 +2443,6 @@ func _test_real_items_win_over_aliases() -> void:
 	_check("A5 an alias to a script no longer there finds nothing", project.get_storyflow_script("scripts/gone") == null)
 	_check("A5 a path a character has finds that character", project.find_character("chars/a.sfc") == project.characters["chars\\a.sfc"])
 	_check("A5 the other way too, for characters", project.find_character("chars/b.sfc") == project.characters["chars\\b.sfc"])
-	_check("A5 the project's step to a moved character leaves a key a character has where it is",
-		project.moved_character_key("chars\\a.sfc", project.characters) == "")
 	_check("A5 an alias to a character no longer there finds nothing", project.find_character("chars/gone.sfc") == null)
 	# Checked before the manager loads the project, which starts the warnings over
 	_check("A5 none of the project's lookups warns (got %s)" % [_warned(project)], _warnings_given(project) == 0 and _warned(project).is_empty())
@@ -2577,6 +2584,55 @@ func _test_lookups_that_find_their_item_skip_the_aliases() -> void:
 			found += 1
 	_check("A9 each lookup polled finds its own item every time (got %d of 100)" % found, found == 100)
 	_check("A9 and never claims a warning (got %s)" % [_warned(project)], _warnings_given(project) == 0 and _warned(project).is_empty())
+	_end_game([component, manager])
+
+
+## A10: a character variable can hold the path a character had before it moved, as one a save made
+## before the move restores does. Every node lane that looks a character up by path finds the moved
+## character through it, with one warning a run: Get Character Var, its map read, {who.Coins} and
+## {Character.Coins} in a line, and the line's speaker, recorded under the key it has now, which is
+## what lip-sync reads.
+func _test_character_variable_holding_an_old_path() -> void:
+	var project = _old_path_story(false)
+	var manager = _game_with(project)
+	var errors := []
+	var component = _component([], errors)
+	component.start_dialogue_with_script("scripts/who")
+	_check("A10 Get Character Var reads the moved character (got %d)" % component.get_int_variable("coins"),
+		component.get_int_variable("coins") == 7)
+	_check("A10 so does its map read (got %d)" % component.get_int_variable("ale"), component.get_int_variable("ale") == 3)
+	var line = component.get_current_dialogue()
+	_check("A10 the line reads it through the variable and as its speaker (got %s)" % [line.text if line else null],
+		line != null and line.text == "7 7")
+	_check("A10 the moved character speaks the line", line != null and line.character != null and line.character.name == "Hero")
+	_check("A10 under the key it has now, as lip-sync reads it (got %s)" % component.get_current_speaker_path(),
+		component.get_current_speaker_path() == NEW_HERO)
+	_check("A10 with one warning a run naming both keys (got %s)" % [_warned(project)],
+		_warned(project) == {"Character " + OLD_HERO: HERO_MOVED} and _warnings_given(project) == 1)
+	_check("A10 and no error (got %s)" % [errors], errors.is_empty())
+	component.stop_dialogue()
+	_end_game([component, manager])
+
+
+## A11: going back to the line A10 shows restores it, speaker and all, because the speaker is recorded
+## under the key the moved character has now, which the restore looks it up by.
+func _test_going_back_to_a_line_spoken_through_an_old_path() -> void:
+	var project = _old_path_story(true)
+	var manager = _game_with(project)
+	var errors := []
+	var component = _component([], errors)
+	component.start_dialogue_with_script("scripts/who")
+	component.advance_dialogue()
+	var next = component.get_current_dialogue()
+	_check("A11 [setup] the next line shows", next != null and next.node_id == "NEXT")
+	var back: Dictionary = component.go_back()
+	var line = component.get_current_dialogue()
+	_check("A11 going back to the line works (got %s)" % [back], back.get("ok") == true)
+	_check("A11 it shows again with the moved character speaking (got %s)" % [[line.node_id, line.text] if line else null],
+		line != null and line.node_id == "LINE" and line.text == "7 7" and line.character != null and line.character.name == "Hero")
+	_check("A11 under the key it has now (got %s)" % component.get_current_speaker_path(), component.get_current_speaker_path() == NEW_HERO)
+	_check("A11 and no error (got %s)" % [errors], errors.is_empty())
+	component.stop_dialogue()
 	_end_game([component, manager])
 
 
@@ -3111,6 +3167,50 @@ static func _project_with(scripts: Dictionary, characters: Dictionary):
 	for key in characters:
 		records[key] = {"name": key, "variables": {"var_coins": {"name": "Coins", "type": "integer", "value": characters[key]}}}
 	return ImporterScript.new().import_project_from_json({"scripts": inline_scripts, "characters": records})
+
+
+## A project where the hero, moved in StoryFlow Editor, is at its key now with 7 Coins and Prices of
+## ale 3, while the global character variable who still holds its old path, as a save made before the
+## move restores it. Its script reads the hero through who in each node lane that looks a character
+## up by path: Get Character Var into coins, a map Get Character Var into ale, then a line whose
+## speaker is who, showing {who.Coins} {Character.Coins}, then a second line. [param rollback] turns
+## on going back.
+static func _old_path_story(rollback: bool):
+	var project = ImporterScript.new().import_project_from_json({
+		"metadata": {"dialogueRollback": {"version": 1, "enabled": rollback, "historyLimit": 100}},
+		"globalVariables": {"who": {"id": "who", "name": "who", "type": "character", "value": OLD_HERO}},
+		"characters": {NEW_HERO: {"name": "Hero", "variables": {
+			"var_coins": {"name": "Coins", "type": "integer", "value": 7},
+			"var_prices": {"name": "Prices", "type": "map", "keyType": "string", "valueType": "integer", "value": [{"key": "ale", "value": 3}]},
+		}}},
+	})
+	project.character_aliases = {OLD_HERO: NEW_HERO}
+	var story = Graph.build("scripts/who", {
+		"0": Graph.start(),
+		"WHO": Graph.node("WHO", Types.NodeType.GET_CHARACTER, "getCharacter", {"variable": "who", "isGlobal": true}),
+		"GC": Graph.node("GC", Types.NodeType.GET_CHARACTER_VAR, "getCharacterVar",
+			{"characterPath": "", "variableName": "Coins", "variableType": "integer"}),
+		"SC": Graph.node("SC", Types.NodeType.SET_INT, "setInt", {"variable": "coins", "isGlobal": false}),
+		"GM": Graph.node("GM", Types.NodeType.GET_CHARACTER_VAR, "getCharacterVar",
+			{"characterPath": "", "variableName": "Prices", "variableType": "map", "keyType": "string", "valueType": "integer"}),
+		"GMV": Graph.node("GMV", Types.NodeType.GET_MAP_VALUE, "getMapValue", {"keyType": "string", "valueType": "integer", "key": "ale"}),
+		"SA": Graph.node("SA", Types.NodeType.SET_INT, "setInt", {"variable": "ale", "isGlobal": false}),
+		"LINE": Graph.node("LINE", Types.NodeType.DIALOGUE, "dialogue", {"title": "", "text": "{who.Coins} {Character.Coins}", "options": []}),
+		"NEXT": Graph.dialogue("NEXT"),
+	}, [
+		Graph.exec("0", "SC"), Graph.exec_flow("SC", "SA"), Graph.exec_flow("SA", "LINE"), Graph.exec("LINE", "NEXT"),
+		Graph.data_wire("WHO", "character", "GC", Handles.IN_CHARACTER_INPUT),
+		Graph.data_wire("WHO", "character", "GM", Handles.IN_CHARACTER_INPUT),
+		Graph.data_wire("WHO", "character", "LINE", Handles.IN_CHARACTER_REF),
+		Graph.data_wire("GC", "integer", "SC", Handles.IN_INTEGER),
+		Graph.map_wire("GM", "GMV", "string", "integer", "1"),
+		Graph.data_wire("GMV", "integer", "SA", Handles.IN_INTEGER),
+	], {
+		"coins": Graph.scalar_var("coins", "coins", Types.VariableType.INTEGER, VariantScript.from_int(-1)),
+		"ale": Graph.scalar_var("ale", "ale", Types.VariableType.INTEGER, VariantScript.from_int(-1)),
+	})
+	project.scripts[story.script_path] = story
+	return project
 
 
 ## A game running [param project]: the manager in the tree, where components find it.

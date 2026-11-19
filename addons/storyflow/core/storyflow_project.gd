@@ -130,26 +130,24 @@ func get_localized_string(key: String, language: String = "en") -> String:
 ## The character at [param character_path]. When no character has the path, one a character had before
 ## it moved or was renamed in StoryFlow Editor finds that character, as a moved script is found.
 func find_character(character_path: String) -> StoryFlowCharacter:
-	var normalized := StoryFlowCharacter.normalize_path(character_path)
-	var found: StoryFlowCharacter = characters.get(normalized, null)
-	if found:
+	return find_character_in(character_path, characters)
+
+
+## The character at [param character_path] in [param table], keyed as [member characters] is: this
+## project's characters or a copy of them, such as the manager's live ones. When no character there
+## has the path, one a character had before it moved or was renamed in StoryFlow Editor
+## ([member character_aliases]) finds that character, with a warning naming both once. Every runtime
+## lookup of a character by path goes through here.
+func find_character_in(character_path: String, table: Dictionary) -> StoryFlowCharacter:
+	var key := StoryFlowCharacter.normalize_path(character_path)
+	var found: StoryFlowCharacter = table.get(key, null)
+	if found or not character_aliases.has(key):
 		return found
-	var moved := moved_character_key(normalized, characters)
-	return characters.get(moved) if not moved.is_empty() else null
-
-
-## The key a character has now in [param table], keyed as [member characters] is, for [param key], a
-## key it had before it moved or was renamed in StoryFlow Editor ([member character_aliases]), with a
-## warning naming both once. Empty when no character moved from [param key], or when one in
-## [param table] has [param key] itself: a real character always wins.
-func moved_character_key(key: String, table: Dictionary) -> String:
-	if table.has(key) or not character_aliases.has(key):
-		return ""
 	var moved = character_aliases[key]
-	if not table.has(moved):
-		return ""
-	_warn_moved_once("Character", key, moved)
-	return moved
+	found = table.get(moved, null)
+	if found:
+		_warn_moved_once("Character", key, moved)
+	return found
 
 
 ## Start over: each old path warns again the first time it finds the item that moved. The manager
