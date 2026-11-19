@@ -10,10 +10,11 @@ extends RefCounted
 ## carries the plan out. Godot moves nothing, so [code]moved[/code] stays empty: the import writes a
 ## script at its path, so a moved script's old file goes and its old path is aliased, and a media
 ## copy is named after its file, so a renamed medium's old copy goes. Only files the record lists
-## are ever touched, each with its .import and only through the trash. One the trash refuses, or a
-## scene or resource of the project still names, is kept, pending, and listed. Never a file a current
-## item has, a copy a current media path flattens to, an image used in place or anything in
-## StoryFlow Editor's content folder.
+## are ever touched, each with its .import and only through the trash, and only where a sync writes
+## a file of their kind. One the trash refuses, or one a scene, resource, script or project.godot
+## still names, is kept, pending, and listed; so is every media copy when one of those files can't
+## be read. Never a file a current item has, a copy a current media path flattens to, an image used
+## in place or anything in StoryFlow Editor's content folder.
 
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const PlannerScript := preload("res://addons/storyflow/editor/storyflow_reconcile_planner.gd")
@@ -24,9 +25,17 @@ const KIND_MEDIA := PlannerScript.KIND_MEDIA
 
 const OLDER_EDITOR_NOTE := "This build comes from an older StoryFlow Editor, so syncs only add and update files. A newer StoryFlow Editor enables cleanup: syncs then also remove files that were moved or deleted."
 
+## The files the export and the import write beside the scripts, which a script's file never is.
+const SIDECARS: Array[String] = ["project.json", "global-variables.json", "characters.json", "data-assets.json",
+	"character-index.json", "localization.json", "storyflow_import_meta.json"]
+
 ## Moves the file at an absolute path to the system's trash and answers OK when it did:
 ## OS.move_to_trash, which tests stand in for.
 static var trash: Callable = OS.move_to_trash
+
+## Answers the text of a file of the project, or null when it can't be read, for the check of what
+## uses a media copy: FileAccess, which tests stand in for.
+static var read_text: Callable = _read_text
 
 ## Set once this editor session has said that a newer StoryFlow Editor enables cleanup.
 static var _older_editor_noted := false
@@ -47,15 +56,18 @@ var _content_dir: String = ""
 ## sentences but [code]not_reconciled[/code], why this sync removed nothing (empty when it
 ## reconciled, or when it said so before), and [code]leftovers[/code], a count.
 ##
-## Nothing runs when the build and output folders are the same folder, as on every launch. An import
-## with errors removes nothing and leaves the record as the importer kept it. A build the planner
-## skips, and one lacking a script its contents list, remove nothing and keep the record as the last
-## reconciled sync wrote it.
+## Nothing runs when the build and output folders are the same folder, as on every launch, and the
+## record stays as it was. An import with errors removes nothing and leaves the record as the
+## importer kept it. A build the planner skips, and one lacking a script its contents list, remove
+## nothing and keep the record as the last reconciled sync wrote it.
 func after_import(importer: ImporterScript, project, build_dir: String, output_dir: String) -> Dictionary:
 	var report := _new_report()
-	if _canonical(build_dir) == _canonical(output_dir):
-		return report
 	_previous_meta = importer.get_previous_meta().duplicate(true)
+	if _canonical(build_dir) == _canonical(output_dir):
+		# The importer compares the two folders as spelled, so it takes another spelling of the same
+		# folder for a sync and rewrites the record
+		_keep_previous_record(output_dir)
+		return report
 	if importer.get_error_count() > 0:
 		return _not_reconciled(report, "The import had errors, so this sync removed nothing.")
 	var contents := importer.get_build_contents()
@@ -148,7 +160,7 @@ func _skip_sentence(skip: String) -> String:
 		return "The build lists a script with a missing or repeated id, so this sync removed nothing. Export it again from StoryFlow Editor."
 	if skip == PlannerScript.SKIP_PATH_OUTSIDE_BUILD:
 		return "The build lists a file outside its build folder, so this sync removed nothing. Export it again from StoryFlow Editor."
-	return "The build is older than the last one synced, so this sync removed nothing newer."
+	return "The build is older than the last one synced, so this sync removed nothing."
 
 
 ## Put back the record the output folder held before the import, which the importer rewrites for a
@@ -287,35 +299,50 @@ func _protected_files(entries: Array, written: Dictionary, meta: Dictionary) -> 
 
 ## Take each candidate's file to the trash, once whichever entries name it, with its .import, then
 ## prune the folders that emptied. A file another item has, the user's own or one already gone is not
-## this sync's to remove, and leaves the record. A media copy a scene or resource names, and a file
-## the trash refuses, is kept. Returns the entries of what was kept, pending.
+## this sync's to remove, and leaves the record; one where a sync never writes a file of its kind
+## leaves it too, listed. A media copy something of the project names, every media copy when one of
+## the files that could name it can't be read, and a file the trash refuses are kept. Returns the
+## entries of what was kept, pending.
 func _remove(candidates: Array, protected: Dictionary, output_dir: String, report: Dictionary) -> Array:
 	var by_file := {}
+	var left_alone := {}
 	for candidate in candidates:
-		var file: String = candidate["entry"]["file"]
+		var entry: Dictionary = candidate["entry"]
+		var file: String = entry["file"]
 		var key := _canonical(file)
 		if protected.has(key) or _in_content_folder(file) or not _is_inside(file, output_dir) or not FileAccess.file_exists(file):
 			continue
+		if not _is_where_syncs_write(entry, output_dir):
+			# A damaged or hand-merged record named it: never a sync's to remove
+			if not left_alone.has(key):
+				left_alone[key] = true
+				report["kept"].append("Kept %s: %s, but a sync never writes a file of its kind there, so it leaves it alone." % [file, candidate["why"]])
+			continue
 		if by_file.has(key):
-			by_file[key]["entries"].append(candidate["entry"])
+			by_file[key]["entries"].append(entry)
 		else:
-			by_file[key] = {"file": file, "why": candidate["why"], "entries": [candidate["entry"]]}
+			by_file[key] = {"file": file, "why": candidate["why"], "entries": [entry], "media": false}
+		if entry["kind"] == KIND_MEDIA:
+			by_file[key]["media"] = true
 
 	# Scripts are found by path strings, which aliases and the launch filter take care of: only media
-	# are looked for in the project's scenes and resources.
+	# are looked for in the project's files.
 	var media: Array = []
 	for item in by_file.values():
-		if item["entries"].any(func(entry): return entry["kind"] == KIND_MEDIA):
+		if item["media"]:
 			media.append(item["file"])
-	var users := _users_of(media) if not media.is_empty() else {}
+	var scan := _users_of(media) if not media.is_empty() else {"users": {}, "unreadable": ""}
+	var unreadable: String = scan["unreadable"]
 
 	var kept: Array = []
 	var emptied: Array = []
 	for item in by_file.values():
 		var file: String = item["file"]
 		var blocker := ""
-		var using: Array = users.get(file, [])
-		if not using.is_empty():
+		var using: Array = scan["users"].get(file, [])
+		if item["media"] and not unreadable.is_empty():
+			blocker = "%s can't be read, so the sync can't tell what uses it" % unreadable
+		elif not using.is_empty():
 			blocker = _still_use(using)
 		else:
 			var error: int = trash.call(ProjectSettings.globalize_path(file))
@@ -344,54 +371,98 @@ static func _trash_import_file(file: String) -> void:
 		push_warning("StoryFlow: %s went to the trash but its .import file could not (%s)" % [file, error_string(error)])
 
 
-## The project's scenes and resources (.tscn and .tres) that name each of [param files] by its res://
-## path or by the uid its .import gives it: file -> their paths. Folders whose name starts with a dot,
-## such as Godot's .godot, are not looked in. The output folder is: a scene the user keeps there
-## still uses what it names, and with the output folder set to res:// it holds every scene.
+## What in the project names each of [param files] by its res:// path or by the uid its .import gives
+## it: the scenes, resources and scripts (.tscn, .tres, .gd) and project.godot, outside folders whose
+## name starts with a dot, such as Godot's .godot. The output folder is looked in: a scene the user
+## keeps there still uses what it names, and with the output folder set to res:// it holds every
+## scene. Returns [code]{ users, unreadable }[/code]: file -> the paths naming it, and the first file
+## or folder that could not be read, or an empty string. When one could not be read, what uses the
+## files can't be told.
 static func _users_of(files: Array) -> Dictionary:
 	var users := {}
 	var paths := {}
 	var uids := {}
 	for file in files:
 		users[file] = []
-		paths[file] = ProjectSettings.localize_path(ProjectSettings.globalize_path(file))
-		uids[file] = _uid_of(file)
-	for resource in _text_resources("res://"):
-		var text := FileAccess.get_file_as_string(resource)
+		paths[file] = ProjectSettings.localize_path(ProjectSettings.globalize_path(file).replace("\\", "/"))
+		uids[file] = ""
+		var import_file: String = file + ".import"
+		if FileAccess.file_exists(import_file):
+			var uid = _uid_in(read_text.call(import_file))
+			if uid == null:
+				return {"users": users, "unreadable": import_file}
+			uids[file] = uid
+	var unreadable: Array = []
+	var candidates := _text_files("res://", unreadable)
+	if not unreadable.is_empty():
+		return {"users": users, "unreadable": unreadable[0]}
+	for path in candidates:
+		var text = read_text.call(path)
+		if text == null:
+			return {"users": users, "unreadable": path}
 		for file in files:
 			if text.findn(paths[file]) != -1 or (not uids[file].is_empty() and text.find(uids[file]) != -1):
-				users[file].append(resource)
-	return users
+				users[file].append(path)
+	return {"users": users, "unreadable": ""}
 
 
-## The uid Godot gave [param file], from its .import, or an empty string.
-static func _uid_of(file: String) -> String:
+## The uid an .import file's [param text] gives, an empty string when it gives none, or null when the
+## file could not be read or parsed.
+static func _uid_in(text) -> Variant:
+	if text == null:
+		return null
 	var config := ConfigFile.new()
-	if config.load(file + ".import") != OK:
-		return ""
+	if config.parse(text) != OK:
+		return null
 	var uid = config.get_value("remap", "uid", "")
 	return uid if uid is String else ""
 
 
-## Every .tscn and .tres file in [param folder] and the folders in it, but those whose name starts
-## with a dot.
-static func _text_resources(folder: String) -> Array:
+## Every file in [param folder] and the folders in it that could name a media copy: scenes, resources
+## and scripts (.tscn, .tres, .gd) and project.godot, but none in a folder whose name starts with a
+## dot. A folder that can't be opened is added to [param unreadable].
+static func _text_files(folder: String, unreadable: Array) -> Array:
 	var found: Array = []
 	var dir := DirAccess.open(folder)
-	if dir == null:
+	if dir == null or dir.list_dir_begin() != OK:
+		unreadable.append(folder)
 		return found
-	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
 		if not name.begins_with("."):
 			var path := folder.path_join(name)
 			if dir.current_is_dir():
-				found.append_array(_text_resources(path))
-			elif name.get_extension().to_lower() in ["tscn", "tres"]:
+				found.append_array(_text_files(path, unreadable))
+			elif name.get_extension().to_lower() in ["tscn", "tres", "gd"] or name == "project.godot":
 				found.append(path)
 		name = dir.get_next()
 	dir.list_dir_end()
 	return found
+
+
+## The text of the file at [param path], or null when it can't be read.
+static func _read_text(path: String) -> Variant:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return null
+	var text := file.get_as_text()
+	var error := file.get_error()
+	file.close()
+	return text if error == OK or error == ERR_FILE_EOF else null
+
+
+## True when [param entry]'s file is where a sync writes a file of its kind: a script's is a .json in
+## [param output_dir] whose name is no sidecar's, and a media copy's sits in the output folder's
+## images, audio or media folder. Nothing else a record names is ever removed.
+static func _is_where_syncs_write(entry: Dictionary, output_dir: String) -> bool:
+	var file: String = entry["file"]
+	if entry["kind"] == KIND_SCRIPT:
+		return _is_inside(file, output_dir) and file.get_extension().to_lower() == "json" \
+			and not (file.get_file().to_lower() in SIDECARS)
+	if entry["kind"] == KIND_MEDIA:
+		var folder := _canonical(file.get_base_dir())
+		return ["images", "audio", "media"].any(func(kind_folder): return folder == _canonical(output_dir.path_join(kind_folder)))
+	return false
 
 
 ## "A still uses it", "A and B still use it", "A, B and C still use it".
@@ -407,7 +478,7 @@ static func _prune(folders: Array, output_dir: String) -> void:
 	var starts := folders.duplicate()
 	starts.sort_custom(func(a, b): return _canonical(a).length() > _canonical(b).length())
 	for start in starts:
-		var folder := ProjectSettings.globalize_path(start).simplify_path()
+		var folder := ProjectSettings.globalize_path(start).replace("\\", "/").simplify_path()
 		while _is_inside(folder, output_dir) and _is_empty_folder(folder):
 			if DirAccess.remove_absolute(folder) != OK:
 				break
@@ -438,8 +509,11 @@ static func _is_inside(path: String, folder: String) -> bool:
 	return _canonical(path).begins_with(prefix)
 
 
+## [param path] spelled one way for comparing: absolute, forward slashes, simplified and in lower
+## case. The slashes are turned before simplify_path, which leaves a drive's own backslash as it is
+## (C:\Games\out/scripts would keep "C:\").
 static func _canonical(path: String) -> String:
-	return ProjectSettings.globalize_path(path).simplify_path().to_lower()
+	return ProjectSettings.globalize_path(path).replace("\\", "/").simplify_path().to_lower()
 
 
 ## A line for each alias this sync added or changed.

@@ -5,6 +5,7 @@ const Component = preload("res://addons/storyflow/core/storyflow_component.gd")
 const Graph = preload("res://tests/data_asset_test_graph.gd")
 const Importer = preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const Manager = preload("res://addons/storyflow/core/storyflow_manager.gd")
+const Reconcile = preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
 const Types = preload("res://addons/storyflow/core/storyflow_types.gd")
 const WebSocketSync = preload("res://addons/storyflow/editor/storyflow_websocket_sync.gd")
 
@@ -16,6 +17,10 @@ var _manager: Node
 
 func _initialize() -> void:
 	await process_frame
+	# Live Sync cleans up after its import. Nothing here may reach the system's trash. The real one
+	# is put back before quitting: a stand-in bound to this test must not outlive it.
+	var real_trash: Callable = Reconcile.trash
+	Reconcile.trash = func(_path: String) -> Error: return FAILED
 	_temp_root = OS.get_user_data_dir().path_join("sf_script_nesting_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(_temp_root)
 	_manager = Manager.new()
@@ -27,6 +32,7 @@ func _initialize() -> void:
 		_test_execution_boundary({"maxScriptNesting": limit}, limit)
 	_test_execution_boundary({}, 20)
 	_test_execution_boundary({"maxScriptNesting": 3.5}, 20)
+	Reconcile.trash = real_trash
 	_remove_temp_tree(_temp_root)
 	print("Script nesting: %d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures else 0)

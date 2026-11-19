@@ -24,11 +24,13 @@ extends SceneTree
 ##   R2  A file the trash refuses is kept, listed and recorded pending, and goes at a later sync.
 ##   R3  A copy another current media path still flattens to is never removed, nor is a renamed
 ##       medium's copy that the new path flattens to as well.
-##   R4  A .tscn or .tres naming a copy's res:// path or uid keeps it, and lists what uses it;
-##       a script needs no such check.
+##   R4  A .tscn, .tres or .gd naming a copy's res:// path or uid keeps it, and lists what uses it,
+##       a scene inside the output folder too; a script needs no such check.
 ##   R5  Folders the removals emptied are pruned bottom-up, never the output root.
-##   R6  Nothing runs when the build and output folders are the same, however they are spelled.
-##   R7  Paths are compared after globalize_path, simplify_path and case folding.
+##   R6  Nothing runs when the build and output folders are the same, however they are spelled, and
+##       the record stays as it was even when the importer rewrote it.
+##   R7  Paths are compared after globalize_path, simplify_path and case folding, and an output
+##       folder typed with backslashes is the same folder.
 ##   R8  In-place images, originals in StoryFlow Editor's content folder, are never touched.
 ##   R9  A build without contents changes nothing, and the dock says once that a newer StoryFlow
 ##       Editor enables cleanup.
@@ -41,6 +43,10 @@ extends SceneTree
 ##   R15 Media are held in a data-only sync: neither removed nor recorded as gone.
 ##   R16 A deleted script's path taken by a new one: the file is the new script's, nothing goes.
 ##   R17 A Live Sync shows its report in the dock.
+##   R18 What names a copy is read through a seam: project.godot naming a copy keeps it, and a file
+##       or folder that can't be read keeps every media file the sync would remove.
+##   R19 A recorded file goes only where a sync writes a file of its kind; anything else a record
+##       names is listed and never touched.
 ##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
@@ -191,6 +197,8 @@ func _initialize() -> void:
 	_test_data_only_sync_holds_media()
 	_test_reused_path_belongs_to_the_new_script()
 	_test_live_sync_shows_its_report()
+	_test_unreadable_files_keep_media()
+	_test_only_files_where_syncs_write_them_go()
 
 	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
@@ -1577,21 +1585,26 @@ func _test_current_flattened_copies_are_never_removed() -> void:
 		and renamed["content_hash"] == FileAccess.get_md5(copy) and not _lists(_owned_files(out), "images/b/bg.png"))
 
 
-## R4: a scene or resource of the project naming a copy by its res:// path or by its uid keeps it,
-## pending, and the report names what uses it. Scripts are found by path strings, which aliases
-## and the launch filter handle, so a scene naming a deleted script's file keeps nothing.
+## R4: a scene, resource or script of the project naming a copy by its res:// path or by its uid
+## keeps it, pending, and the report names what uses it. A scene the user keeps inside the output
+## folder counts too. Scripts are found by path strings, which aliases and the launch filter handle,
+## so a scene naming a deleted script's file keeps nothing.
 func _test_scenes_naming_a_copy_keep_it() -> void:
 	var folder := _inside("r4")
 	var build := folder.path_join("build")
 	var out := folder.path_join("out")
 	var used := out.path_join("images/used.png")
 	var by_uid := out.path_join("images/by_uid.png")
+	var by_inside := out.path_join("images/by_inside.png")
+	var by_code := out.path_join("images/by_code.png")
 	var free := out.path_join("images/free.png")
 	var old_script := out.path_join("scripts/old.json")
 	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID},
-		["images/used.png", "images/by_uid.png", "images/free.png"])
+		["images/used.png", "images/by_uid.png", "images/by_inside.png", "images/by_code.png", "images/free.png"])
 	_reconciled_sync(build, out)
-	_write_text(by_uid + ".import", "[remap]\n\nimporter=\"texture\"\nuid=\"uid://sfreconciler4\"\n")
+	# Made up as the test runs, so no file of this repository names it, this one included
+	var uid := "uid://r4" + _inside_root.get_file().trim_prefix("_live_sync_reconcile_tmp_")
+	_write_text(by_uid + ".import", "[remap]\n\nimporter=\"texture\"\nuid=\"%s\"\n" % uid)
 	var level := folder.path_join("levels/level.tscn")
 	_write_text(level, "[gd_scene load_steps=3 format=3]\n\n"
 		+ "[ext_resource type=\"Texture2D\" path=\"%s\" id=\"1_used\"]\n" % used
@@ -1599,8 +1612,14 @@ func _test_scenes_naming_a_copy_keep_it() -> void:
 		+ "[node name=\"Level\" type=\"Node2D\"]\n")
 	var theme := folder.path_join("levels/theme.tres")
 	_write_text(theme, "[gd_resource type=\"Theme\" load_steps=2 format=3]\n\n"
-		+ "[ext_resource type=\"Texture2D\" uid=\"uid://sfreconciler4\" path=\"res://moved_by_hand.png\" id=\"1_icon\"]\n\n"
+		+ "[ext_resource type=\"Texture2D\" uid=\"%s\" path=\"res://moved_by_hand.png\" id=\"1_icon\"]\n\n" % uid
 		+ "[resource]\n")
+	var inside_scene := out.path_join("levels/inside.tscn")
+	_write_text(inside_scene, "[gd_scene load_steps=2 format=3]\n\n"
+		+ "[ext_resource type=\"Texture2D\" path=\"%s\" id=\"1_art\"]\n\n" % by_inside
+		+ "[node name=\"Inside\" type=\"Node2D\"]\n")
+	var code := folder.path_join("code/uses_art.gd")
+	_write_text(code, "extends Node\n\nconst ART = preload(\"%s\")\n" % by_code)
 
 	_export(build, {"scripts/main.json": MAIN_ID})
 	_trashed.clear()
@@ -1609,14 +1628,18 @@ func _test_scenes_naming_a_copy_keep_it() -> void:
 		_sorted(_trashed) == _sorted([_global(free), _global(old_script)]))
 	_check("R4 the copy a scene names by its path stays", FileAccess.file_exists(used))
 	_check("R4 the copy a resource names by its uid stays", FileAccess.file_exists(by_uid) and FileAccess.file_exists(by_uid + ".import"))
+	_check("R4 the copy a scene inside the output folder names stays", FileAccess.file_exists(by_inside))
+	_check("R4 the copy a GDScript file preloads stays", FileAccess.file_exists(by_code))
 	var kept: Array = report.get("kept", [])
-	_check("R4 each is listed with what uses it (got %s)" % [kept], kept.size() == 2
+	_check("R4 each is listed with what uses it (got %s)" % [kept], kept.size() == 4
 		and kept.any(func(line): return line.contains(used) and line.contains(level))
-		and kept.any(func(line): return line.contains(by_uid) and line.contains(theme)))
+		and kept.any(func(line): return line.contains(by_uid) and line.contains(theme))
+		and kept.any(func(line): return line.contains(by_inside) and line.contains(inside_scene))
+		and kept.any(func(line): return line.contains(by_code) and line.contains(code)))
 	var owned := _owned_files(out)
-	_check("R4 both stay in the record, pending (got %s)" % [owned],
-		_pending_at(owned, used) and _pending_at(owned, by_uid) and not _lists(owned, OLD_ID)
-		and not _lists(owned, "images/free.png"))
+	_check("R4 all four stay in the record, pending (got %s)" % [owned],
+		_pending_at(owned, used) and _pending_at(owned, by_uid) and _pending_at(owned, by_inside)
+		and _pending_at(owned, by_code) and not _lists(owned, OLD_ID) and not _lists(owned, "images/free.png"))
 
 
 ## R5: each folder the removals emptied goes, bottom-up, and so does any folder above it they
@@ -1670,6 +1693,22 @@ func _test_nothing_runs_in_the_build_folder() -> void:
 		_check("R6 build folder %s: the metadata stays as it was" % spelling, _read_text(out.path_join(META_NAME)) == meta_before)
 		_check("R6 build folder %s: the report says nothing (got %s)" % [spelling, report], _says_nothing(report))
 
+	# A dock import of the output folder spelled another way: the importer takes it for a sync and
+	# writes its own record, which would forget the deleted script's entry, so the cleanup puts back
+	# the record as it was.
+	var record_before := JSON.stringify(_record_of(_read_meta(out)))
+	var spelled := _global(out) + "/"
+	var other_spelling := ImporterScript.new()
+	var reimported = other_spelling.import_project(spelled, out)
+	_check("R6 [setup] the importer takes the other spelling for a sync and rewrites the record",
+		reimported != null and other_spelling.get_error_count() == 0
+		and JSON.stringify(_record_of(_read_meta(out))) != record_before)
+	_trashed.clear()
+	ReconcileScript.new().after_import(other_spelling, reimported, spelled, out)
+	_check("R6 the cleanup puts back the record as it was (got %s)" % [_read_meta(out).get("owned_files")],
+		JSON.stringify(_record_of(_read_meta(out))) == record_before)
+	_check("R6 and removes nothing", _trashed.is_empty() and FileAccess.file_exists(out.path_join("scripts/old.json")))
+
 
 ## R7: the record keeps each file as its sync spelled it, and the output folder can be spelled
 ## another way at a later sync. Paths are compared after globalize_path, simplify_path and case
@@ -1686,6 +1725,20 @@ func _test_paths_compare_canonically() -> void:
 	_check("R7 a file recorded under res:// is in the output folder spelled as an absolute path (got %s)" % [_trashed],
 		_trashed == [_global(out.path_join("scripts/old.json"))])
 	_check("R7 so it is not released (got %s)" % [report.get("released")], report.get("released") == [])
+
+	# On Windows the dock's output field takes backslashes, and the importer writes the files under
+	# them as it joins paths, half one way and half the other: still the same folder.
+	if OS.get_name() == "Windows":
+		var back_build := _temp("r7/back_build")
+		var backslashed := _temp("r7/back_out").replace("/", "\\")
+		_export(back_build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+		_reconciled_sync(back_build, backslashed)
+		_export(back_build, {"scripts/main.json": MAIN_ID})
+		_trashed.clear()
+		report = _reconciled_sync(back_build, backslashed)
+		_check("R7 an output folder typed with backslashes holds what its syncs wrote: the deleted script goes (got %s)" % [_trashed],
+			_trashed == [_global(backslashed.path_join("scripts/old.json"))])
+		_check("R7 and nothing of it is released (got %s)" % [report.get("released")], report.get("released") == [])
 
 	# On a file system that ignores case, a folder spelled in capitals is the same folder. Outside the
 	# Godot project, so Godot does not warn about the spelling it is opened by.
@@ -1863,7 +1916,8 @@ func _test_skipped_builds_keep_the_record() -> void:
 
 	var older := {"metadata": {"title": "ReconcileTest", "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z"}}
 	_export(build, {"scripts/main.json": MAIN_ID}, [], true, older)
-	_check_not_reconciled("R12 an older build", build, out, record, "older")
+	_check_not_reconciled("R12 an older build", build, out, record,
+		"The build is older than the last one synced, so this sync removed nothing.")
 
 	_export(build, {"scripts/main.json": MAIN_ID, "scripts/twin.json": MAIN_ID})
 	_check_not_reconciled("R12 a build with a repeated id", build, out, record, "repeated id")
@@ -2015,6 +2069,110 @@ func _check_the_live_sync_report(dock, folder: String, out: String) -> void:
 	_check("R17 the sync's removal reaches the trash (got %s)" % [_trashed], _trashed == [_global(old_file)])
 	_check("R17 the dock shows it (got %s)" % dock._report_label.text, dock._report_label.text.contains(old_file))
 	_check("R17 the dock's status shows the sync (got %s)" % dock._status_label.text, dock._status_label.text.begins_with("Sync:"))
+
+
+## R18: the files that could name a copy are read through a seam the tests stand in for, and put
+## back after, however the checks end. project.godot naming a copy, as an application icon does,
+## keeps it. A file or a folder that can't be read means the sync can't tell what uses its copies:
+## every media file it would remove is kept, pending, and the report names what it could not read.
+## Scripts still go.
+func _test_unreadable_files_keep_media() -> void:
+	var real_read: Callable = ReconcileScript.read_text
+	_check_unreadable_files(real_read)
+	ReconcileScript.read_text = real_read
+
+
+func _check_unreadable_files(real_read: Callable) -> void:
+	var folder := _inside("r18")
+	var build := folder.path_join("build")
+	var out := folder.path_join("out")
+	var icon := out.path_join("images/icon.png")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/icon.png"])
+	_reconciled_sync(build, out)
+	ReconcileScript.read_text = func(path: String):
+		var text = real_read.call(path)
+		if path == "res://project.godot" and text != null:
+			return text + "\n[application]\n\nconfig/icon=\"%s\"\n" % icon
+		return text
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R18 the copy project.godot names stays, the deleted script goes (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/old.json"))] and FileAccess.file_exists(icon))
+	_check("R18 it is listed with project.godot (got %s)" % [report.get("kept")], report.get("kept", []).size() == 1
+		and report["kept"][0].contains(icon) and report["kept"][0].contains("res://project.godot"))
+
+	# A scene that can't be read, among those the sync looks in
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/x.json": ID_A}, ["images/a.png", "images/b.png"])
+	_reconciled_sync(build, out)
+	var broken := folder.path_join("levels/broken.tscn")
+	_write_text(broken, "[gd_scene format=3]\n")
+	ReconcileScript.read_text = func(path: String): return null if path == broken else real_read.call(path)
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	report = _reconciled_sync(build, out)
+	var media := [icon, out.path_join("images/a.png"), out.path_join("images/b.png")]
+	_check("R18 a scene that can't be read keeps every media file the sync would remove, and the script goes (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/x.json"))] and media.all(func(file): return FileAccess.file_exists(file)))
+	var kept: Array = report.get("kept", [])
+	_check("R18 each is listed naming the scene it could not read (got %s)" % [kept], kept.size() == 3
+		and media.all(func(file): return kept.any(func(line): return line.contains(file) and line.contains(broken))))
+	var owned := _owned_files(out)
+	_check("R18 each stays in the record, pending", media.all(func(file): return _pending_at(owned, file)))
+
+	# A folder that can't be opened is reported too, never passed over
+	var unreadable: Array = []
+	var missing := folder.path_join("no_such_folder")
+	var found := ReconcileScript._text_files(missing, unreadable)
+	_check("R18 a folder that can't be opened is reported (got %s)" % [unreadable], found.is_empty() and unreadable == [missing])
+
+
+## R19: a recorded file goes only where a sync writes a file of its kind: a script's is a .json in
+## the output folder whose name is no sidecar's, a media copy's sits in the output's images, audio or
+## media folder. Anything else a damaged or hand-merged record names is never touched: the report
+## lists it and the record lets it go.
+func _test_only_files_where_syncs_write_them_go() -> void:
+	var build := _temp("r19/build")
+	var out := _temp("r19/out")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
+	_reconciled_sync(build, out)
+	var notes := out.path_join("notes.txt")
+	_write_text(notes, "the user's own")
+	var level := out.path_join("levels/level.tscn")
+	_write_text(level, "[gd_scene format=3]\n")
+	var project_file := out.path_join("project.json")
+	var meta := _read_meta(out)
+	meta["owned_files"].append_array([
+		{"kind": "script", "identity": OLD_ID, "source_path": "scripts/old", "file": project_file, "content_hash": "", "pending": false},
+		{"kind": "script", "identity": ID_B, "source_path": "notes", "file": notes, "content_hash": "", "pending": false},
+		{"kind": "media", "identity": "levels/level.tscn", "source_path": "levels/level.tscn", "file": level, "content_hash": "", "pending": false},
+	])
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R19 none of them goes (trashed %s)" % [_trashed], _trashed.is_empty()
+		and FileAccess.file_exists(project_file) and FileAccess.file_exists(notes) and FileAccess.file_exists(level))
+	var kept: Array = report.get("kept", [])
+	_check("R19 each is listed (got %s)" % [kept], kept.size() == 3
+		and [project_file, notes, level].all(func(file): return kept.any(func(line): return line.contains(file))))
+	var owned := _owned_files(out)
+	_check("R19 and the record lets them go (got %s)" % [owned],
+		not _lists(owned, OLD_ID) and not _lists(owned, ID_B) and not _lists(owned, "levels/level.tscn"))
+
+	# With the output set to res:// itself, where a whole sync would write into this repository, the
+	# rule is checked on its own: project.godot and project.json are never a script's file.
+	for row in [[SCRIPT, "res://scripts/x.json", true], [SCRIPT, "res://act1/x.json", true],
+			[SCRIPT, "res://project.godot", false], [SCRIPT, "res://project.json", false],
+			[SCRIPT, "res://storyflow_import_meta.json", false], [SCRIPT, "res://characters.json", false],
+			[SCRIPT, "res://character-index.json", false], [SCRIPT, "res://data-assets.json", false],
+			[SCRIPT, "res://act1/characters.json", false], [SCRIPT, "res://scripts/x.png", false],
+			[MEDIA, "res://images/a.png", true], [MEDIA, "res://audio/a.mp3", true], [MEDIA, "res://media/a.bin", true],
+			[MEDIA, "res://a.png", false], [MEDIA, "res://images/more/a.png", false], [MEDIA, "res://project.godot", false],
+			[CHARACTER, "res://images/a.png", false]]:
+		var entry := {"kind": row[0], "file": row[1]}
+		_check("R19 with the output set to res://, a %s at %s is%s where syncs write one" % [row[0], row[1], "" if row[2] else " not"],
+			ReconcileScript._is_where_syncs_write(entry, "res://") == row[2])
 
 
 # =============================================================================
