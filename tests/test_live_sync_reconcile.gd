@@ -56,6 +56,8 @@ extends SceneTree
 ##   R22 A build whose skippedSources lists files StoryFlow Editor could not read reconciles nothing,
 ##       naming the first and how many more; an empty list skips nothing.
 ##   R23 A full sync whose build lacks a media file it lists holds media and names the file.
+##   R24 A file that holds bytes but reads as no text keeps every media file the sync would remove.
+##   R25 A C# file naming a copy keeps it.
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
@@ -289,6 +291,8 @@ func _initialize() -> void:
 	_test_a_torn_build_reconciles_nothing()
 	_test_skipped_sources_reconcile_nothing()
 	_test_a_missing_media_file_is_named()
+	_test_a_file_read_short_keeps_media()
+	_test_csharp_naming_a_copy_keeps_it()
 
 	_test_leftovers_are_found()
 	_test_what_is_never_a_leftover()
@@ -2488,6 +2492,66 @@ func _test_a_missing_media_file_is_named() -> void:
 			not str(report.get("media_held", "")).is_empty() and dock._report_label.text.contains(str(report.get("media_held")))))
 
 
+## R24: Godot answers no text for a read cut short, and its seek back clears the error, so a file
+## that holds bytes but reads as no text can't be told to name nothing. The scan counts it as a file
+## it could not read, keeps every media file the sync would remove and names it. A file holding only
+## the UTF-8 byte order mark, as an editor saves an empty file, is read as empty.
+func _test_a_file_read_short_keeps_media() -> void:
+	var folder := _inside("r24")
+	var build := folder.path_join("build")
+	var out := folder.path_join("out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/old.png"])
+	_reconciled_sync(build, out)
+	var copy := out.path_join("images/old.png")
+	# A script preloading the copy whose bytes begin with a NUL, which Godot reads as no text at all
+	var short := folder.path_join("code/short.gd")
+	var bytes := PackedByteArray([0])
+	bytes.append_array(("extends Node\n\nconst ART = preload(\"%s\")\n" % copy).to_utf8_buffer())
+	_write_bytes(short, bytes)
+	var empty := folder.path_join("code/empty.gd")
+	_write_bytes(empty, PackedByteArray([0xEF, 0xBB, 0xBF]))
+	var reader := FileAccess.open(short, FileAccess.READ)
+	_check("R24 [setup] the file holds bytes and reads as no text, with no error",
+		reader != null and reader.get_length() > 0 and reader.get_as_text() == "" and reader.get_error() == OK)
+	reader = null
+	_check("R24 the scan's reader can't read it", ReconcileScript._read_text(short) == null)
+	_check("R24 a file of the byte order mark alone reads as empty", ReconcileScript._read_text(empty) == "")
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	# Gone before the checks, so no later sync's scan meets them
+	DirAccess.remove_absolute(short)
+	DirAccess.remove_absolute(empty)
+	_check("R24 the copy stays and the deleted script goes (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/old.json"))] and FileAccess.file_exists(copy))
+	var kept: Array = report.get("kept", [])
+	_check("R24 the copy is listed, naming the file it could not read (got %s)" % [kept],
+		kept.size() == 1 and kept[0].contains(copy) and kept[0].contains(short))
+
+
+## R25: a C# script names a copy by its res:// path as a GDScript file does (GD.Load), so it keeps
+## the copy, listed with the file.
+func _test_csharp_naming_a_copy_keeps_it() -> void:
+	var folder := _inside("r25")
+	var build := folder.path_join("build")
+	var out := folder.path_join("out")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/art.png", "images/free.png"])
+	_reconciled_sync(build, out)
+	var art := out.path_join("images/art.png")
+	var code := folder.path_join("code/Art.cs")
+	_write_text(code, "using Godot;\n\npublic partial class Art : Node\n{\n\tpublic override void _Ready() => GD.Load<Texture2D>(\"%s\");\n}\n" % art)
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R25 the copy a C# script names stays, the other goes (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("images/free.png"))] and FileAccess.file_exists(art))
+	var kept: Array = report.get("kept", [])
+	_check("R25 it is listed with the C# script (got %s)" % [kept], kept.size() == 1 and kept[0].contains(art) and kept[0].contains(code))
+	DirAccess.remove_absolute(code)
+
+
 # =============================================================================
 # Leftovers from syncs before the ownership record
 # =============================================================================
@@ -3758,6 +3822,16 @@ func _write_text(path: String, text: String) -> void:
 		printerr("  SETUP FAILURE: cannot write %s" % path)
 		return
 	file.store_string(text)
+	file.close()
+
+
+func _write_bytes(path: String, bytes: PackedByteArray) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		printerr("  SETUP FAILURE: cannot write %s" % path)
+		return
+	file.store_buffer(bytes)
 	file.close()
 
 

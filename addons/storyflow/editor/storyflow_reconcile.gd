@@ -444,12 +444,12 @@ static func _trash_import_file(file: String) -> void:
 
 
 ## What in the project names each of [param files] by its res:// path or by the uid its .import gives
-## it: the scenes, resources and scripts (.tscn, .tres, .gd) and project.godot, outside folders whose
-## name starts with a dot, such as Godot's .godot. The output folder is looked in: a scene the user
-## keeps there still uses what it names, and with the output folder set to res:// it holds every
-## scene. Returns [code]{ users, unreadable }[/code]: file -> the paths naming it, and the first file
-## or folder that could not be read, or an empty string. When one could not be read, what uses the
-## files can't be told.
+## it: the scenes, resources and scripts (.tscn, .tres, .gd, .cs) and project.godot, outside folders
+## whose name starts with a dot, such as Godot's .godot. The output folder is looked in: a scene the
+## user keeps there still uses what it names, and with the output folder set to res:// it holds
+## every scene. Returns [code]{ users, unreadable }[/code]: file -> the paths naming it, and the first
+## file or folder that could not be read, or an empty string. When one could not be read, what uses
+## the files can't be told.
 static func _users_of(files: Array) -> Dictionary:
 	var users := {}
 	var paths := {}
@@ -491,8 +491,8 @@ static func _uid_in(text) -> Variant:
 
 
 ## Every file in [param folder] and the folders in it that could name a media copy: scenes, resources
-## and scripts (.tscn, .tres, .gd) and project.godot, but none in a folder whose name starts with a
-## dot. A folder that can't be opened is added to [param unreadable].
+## and scripts (.tscn, .tres, .gd, .cs) and project.godot, but none in a folder whose name starts with
+## a dot. A folder that can't be opened is added to [param unreadable].
 static func _text_files(folder: String, unreadable: Array) -> Array:
 	var found: Array = []
 	var dir := DirAccess.open(folder)
@@ -505,22 +505,27 @@ static func _text_files(folder: String, unreadable: Array) -> Array:
 			var path := folder.path_join(name)
 			if dir.current_is_dir():
 				found.append_array(_text_files(path, unreadable))
-			elif name.get_extension().to_lower() in ["tscn", "tres", "gd"] or name == "project.godot":
+			elif name.get_extension().to_lower() in ["tscn", "tres", "gd", "cs"] or name == "project.godot":
 				found.append(path)
 		name = dir.get_next()
 	dir.list_dir_end()
 	return found
 
 
-## The text of the file at [param path], or null when it can't be read.
+## The text of the file at [param path], or null when it can't be read. get_as_text answers no text
+## for a read cut short, and its seek back clears the error, so a file that holds bytes but gives no
+## text can't be read, unless all it holds is the UTF-8 byte order mark an editor saves an empty file
+## with.
 static func _read_text(path: String) -> Variant:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return null
 	var text := file.get_as_text()
-	var error := file.get_error()
+	var length := file.get_length()
+	var unread := text.is_empty() and length > 0 \
+		and not (length == 3 and file.get_buffer(3) == PackedByteArray([0xEF, 0xBB, 0xBF]))
 	file.close()
-	return text if error == OK or error == ERR_FILE_EOF else null
+	return null if unread else text
 
 
 ## True when [param entry]'s file is where a sync writes a file of its kind: a script's is a .json in
