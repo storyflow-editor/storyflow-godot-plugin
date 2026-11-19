@@ -15,6 +15,12 @@ extends RefCounted
 ## still names, is kept, pending, and listed; so is every media copy when one of those files can't
 ## be read. Never a file a current item has, a copy a current media path flattens to, an image used
 ## in place or anything in StoryFlow Editor's content folder.
+##
+## Syncs from before the ownership record left files no sync can attribute. Each reconciling sync
+## counts them by path ([method find_leftovers]) and names the dock's Clean Up Leftovers, which
+## previews them ([method preview_leftovers]), cleans up those the user ticks the way a sync removes
+## its own files ([method clean_up_leftovers]) and leaves the rest alone from then on
+## ([method leave_leftovers_alone]).
 
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const PlannerScript := preload("res://addons/storyflow/editor/storyflow_reconcile_planner.gd")
@@ -25,16 +31,21 @@ const KIND_MEDIA := PlannerScript.KIND_MEDIA
 
 const OLDER_EDITOR_NOTE := "This build comes from an older StoryFlow Editor, so syncs only add and update files. A newer StoryFlow Editor enables cleanup: syncs then also remove files that were moved or deleted."
 
-## The files the export and the import write beside the scripts, which a script's file never is.
-const SIDECARS: Array[String] = ["project.json", "global-variables.json", "characters.json", "data-assets.json",
-	"character-index.json", "localization.json", "storyflow_import_meta.json"]
+## The dock's command for the leftovers, as its button shows it.
+const CLEAN_UP_COMMAND := "Clean Up Leftovers..."
+
+## Why a leftover is one, in the clean up's lines.
+const LEFT_BEHIND := "an earlier sync left it behind"
+
+## The folders of the output folder a sync copies media into, each kind's flattened to its file name.
+const MEDIA_FOLDERS: Array[String] = ["images", "audio", "media"]
 
 ## Moves the file at an absolute path to the system's trash and answers OK when it did:
 ## OS.move_to_trash, which tests stand in for.
 static var trash: Callable = OS.move_to_trash
 
 ## Answers the text of a file of the project, or null when it can't be read, for the check of what
-## uses a media copy: FileAccess, which tests stand in for.
+## uses a media copy and for pairing leftover scripts: FileAccess, which tests stand in for.
 static var read_text: Callable = _read_text
 
 ## Set once this editor session has said that a newer StoryFlow Editor enables cleanup.
@@ -97,8 +108,10 @@ func after_import(importer: ImporterScript, project, build_dir: String, output_d
 
 ## Carry out [param plan], made by [method after_import] from what the import read, in
 ## [param output_dir]: remove what it removes and the folders that emptied, keep what can't go and
-## write the record, the plan's with the files the import wrote and every file kept, pending. A
-## skipped plan puts back the record the output folder held before the import. Returns the report.
+## write the record, the plan's with the files the import wrote and every file kept, pending, and
+## what Clean Up Leftovers leaves alone ([method _left_alone_after]). A sync that reconciled counts
+## the leftovers it leaves ([method find_leftovers]). A skipped plan puts back the record the output
+## folder held before the import. Returns the report.
 func apply(plan: Dictionary, output_dir: String) -> Dictionary:
 	var report := _new_report()
 	if not plan["skip"].is_empty():
@@ -130,9 +143,13 @@ func apply(plan: Dictionary, output_dir: String) -> Dictionary:
 	meta["owned_files"] = entries
 	meta["script_aliases"] = plan["script_aliases"]
 	meta["character_aliases"] = plan["character_aliases"]
+	_set_left_alone(meta, _still_left_alone(_left_alone_after(plan), _entry_files(entries)))
 	ImporterScript.write_import_meta(output_dir, meta)
 	_add_alias_lines(report, plan["script_aliases"], _previous_meta.get("script_aliases"), "script path", "script")
 	_add_alias_lines(report, plan["character_aliases"], _previous_meta.get("character_aliases"), "character key", "character")
+	if not plan["switched_project"]:
+		# Once the record lists what this sync keeps
+		report["leftovers"] = find_leftovers(output_dir).size()
 	_log(report)
 	return report
 
@@ -452,16 +469,17 @@ static func _read_text(path: String) -> Variant:
 
 
 ## True when [param entry]'s file is where a sync writes a file of its kind: a script's is a .json in
-## [param output_dir] whose name is no sidecar's, and a media copy's sits in the output folder's
-## images, audio or media folder. Nothing else a record names is ever removed.
+## [param output_dir] whose name is no sidecar's, compared as the importer's sweep compares it, and a
+## media copy's sits in the output folder's images, audio or media folder. Nothing else a record
+## names is ever removed.
 static func _is_where_syncs_write(entry: Dictionary, output_dir: String) -> bool:
 	var file: String = entry["file"]
 	if entry["kind"] == KIND_SCRIPT:
 		return _is_inside(file, output_dir) and file.get_extension().to_lower() == "json" \
-			and not (file.get_file().to_lower() in SIDECARS)
+			and not (file.get_file() in ImporterScript.SIDECAR_FILENAMES)
 	if entry["kind"] == KIND_MEDIA:
 		var folder := _canonical(file.get_base_dir())
-		return ["images", "audio", "media"].any(func(kind_folder): return folder == _canonical(output_dir.path_join(kind_folder)))
+		return MEDIA_FOLDERS.any(func(kind_folder): return folder == _canonical(output_dir.path_join(kind_folder)))
 	return false
 
 
@@ -533,3 +551,342 @@ static func _log(report: Dictionary) -> void:
 			print("StoryFlow: " + line)
 	for line in report["kept"]:
 		push_warning("StoryFlow: " + line)
+	if report["leftovers"] > 0:
+		print("StoryFlow: " + leftovers_note(report["leftovers"]))
+
+
+# =============================================================================
+# Leftovers of syncs from before the ownership record
+# =============================================================================
+
+## What a reconciling sync says of the [param count] leftovers it counts, naming the command that
+## cleans them up as the dock shows it.
+static func leftovers_note(count: int) -> String:
+	if count == 1:
+		return "Earlier syncs left 1 file that no sync tracks. To review it, press %s in the StoryFlow Editor dock." % CLEAN_UP_COMMAND
+	return "Earlier syncs left %d files that no sync tracks. To review them, press %s in the StoryFlow Editor dock." % [count, CLEAN_UP_COMMAND]
+
+
+## What syncs from before the ownership record left in [param output_dir], which no sync can
+## attribute: every .json file anywhere in it whose name is no sidecar's (the files the importer's
+## sweep loads as scripts) that the contents list of the build the last sync published does not
+## name, then every file in its images, audio and media folders that no current media path flattens
+## to. Neither is a file the record holds or leaves alone or an image used in place, and none is ever
+## where a sync never writes a file of its kind.
+##
+## Each is [code]{ kind, file, path, paired_with, used_by, unreadable }[/code], scripts then media,
+## each kind by [code]path[/code], the file's path in the output folder. The last three are left empty
+## here: see [method preview_leftovers].
+##
+## Never a hidden file, Godot's .import and .uid files, nor anything in a folder below the output
+## folder that holds project.json, the metadata or a .storyflow file: another sync's output folder, a
+## build folder or a StoryFlow Editor project. None when the output folder has no metadata or no
+## contents list that can be read: nothing then tells what is current. Found by path alone, reading
+## only the metadata and project.json, so every reconciling sync counts them.
+static func find_leftovers(output_dir: String) -> Array[Dictionary]:
+	var leftovers: Array[Dictionary] = []
+	var meta := ImporterScript._read_import_meta(output_dir)
+	var contents := _published_contents(output_dir)
+	if meta.is_empty() or not contents["has_contents"] or not contents["error"].is_empty():
+		return leftovers
+	# What a sync accounts for, by file: the current scripts and what the record holds or leaves alone
+	var held := _held_files(meta)
+	for listed_script in contents["scripts"]:
+		held[_canonical(output_dir.path_join(listed_script["path"]))] = true
+	# The file name of each copy a current media path flattens to, those used in place included
+	var flattened := {}
+	var media_paths: Array = contents["media"].duplicate()
+	var in_place = meta.get("in_place_images")
+	if in_place is Dictionary:
+		media_paths.append_array(in_place.keys())
+	for media_path in media_paths:
+		if media_path is String:
+			flattened[media_path.replace("\\", "/").get_file().to_lower()] = true
+
+	var scripts: Array = []
+	_json_files(output_dir, "", scripts)
+	var media: Array = []
+	for kind_folder in MEDIA_FOLDERS:
+		for name in _media_files(output_dir.path_join(kind_folder)):
+			if not flattened.has(name.to_lower()):
+				media.append(kind_folder.path_join(name))
+	for found in [[KIND_SCRIPT, scripts], [KIND_MEDIA, media]]:
+		var relatives: Array = found[1]
+		relatives.sort()
+		for relative in relatives:
+			var file: String = output_dir.path_join(relative)
+			if not held.has(_canonical(file)) and _is_where_syncs_write({"kind": found[0], "file": file}, output_dir):
+				leftovers.append({"kind": found[0], "file": file, "path": relative, "paired_with": "", "used_by": [], "unreadable": ""})
+	return leftovers
+
+
+## What Clean Up Leftovers shows before it removes anything: the leftovers in [param output_dir]
+## ([method find_leftovers]), each script with the current script it pairs with
+## ([code]paired_with[/code], see [method _pair_scripts]) and each media copy with what in the project
+## names it ([code]used_by[/code]), or the file that could not be read when that can't be told
+## ([code]unreadable[/code]). It reads the leftovers and the project's files, so only the command runs
+## it, never a sync.
+static func preview_leftovers(output_dir: String) -> Array[Dictionary]:
+	var leftovers := find_leftovers(output_dir)
+	_pair_scripts(leftovers, output_dir)
+	var media: Array = []
+	for leftover in leftovers:
+		if leftover["kind"] == KIND_MEDIA:
+			media.append(leftover["file"])
+	if not media.is_empty():
+		var scan := _users_of(media)
+		for leftover in leftovers:
+			if leftover["kind"] == KIND_MEDIA:
+				leftover["used_by"] = scan["users"].get(leftover["file"], [])
+				leftover["unreadable"] = scan["unreadable"]
+	return leftovers
+
+
+## Clean up the leftovers [param chosen] in [param output_dir], as Clean Up Leftovers does once the
+## user confirms. Each that is still a leftover ([method find_leftovers]) goes the way a sync removes a
+## file it owns ([method _remove]): to the trash with its .import, a media copy something in the
+## project names kept and listed, a file the trash refuses kept and listed, then the folders emptied
+## pruned. A removed script that pairs with a current one ([method _pair_scripts]) gets an alias from
+## its old path to that script's, in the record's script aliases, so what still names the old path
+## finds the current script. One gone since it was found, or no longer a leftover, is left as it is.
+## Logs the report and returns it, in a sync's report's shape.
+func clean_up_leftovers(chosen: Array, output_dir: String) -> Dictionary:
+	var report := _new_report()
+	var now := {}
+	for leftover in find_leftovers(output_dir):
+		now[_key(leftover["kind"], _canonical(leftover["file"]))] = leftover
+	var targets: Array = []
+	var candidates: Array = []
+	for leftover in chosen:
+		var key := _key(str(leftover.get("kind")), _canonical(str(leftover.get("file"))))
+		if now.has(key):
+			targets.append(now[key])
+			candidates.append({"entry": {"kind": now[key]["kind"], "file": now[key]["file"]}, "why": LEFT_BEHIND})
+			now.erase(key)
+	if targets.is_empty():
+		_log(report)
+		return report
+
+	_pair_scripts(targets, output_dir)
+	var meta := ImporterScript._read_import_meta(output_dir)
+	_remove(candidates, _held_files(meta), output_dir, report)
+	var current := {}
+	for listed_script in _published_contents(output_dir)["scripts"]:
+		current[listed_script["path"].trim_suffix(".json").to_lower()] = true
+	var before := PlannerScript._aliases_of(meta.get("script_aliases"))
+	var aliases := before.duplicate()
+	for target in targets:
+		if target["kind"] == KIND_SCRIPT and not target["paired_with"].is_empty() and not FileAccess.file_exists(target["file"]):
+			_alias_to(aliases, target["path"].trim_suffix(".json"), target["paired_with"], current)
+	if aliases != before:
+		meta["script_aliases"] = aliases
+		if ImporterScript.write_import_meta(output_dir, meta) == OK:
+			_add_alias_lines(report, aliases, before, "script path", "script")
+		else:
+			report["aliased"].append("Could not write %s, so the old paths of the removed scripts find nothing. Update what names them to the paths they have now." % output_dir.path_join(ImporterScript.IMPORT_META_FILENAME))
+	_log(report)
+	return report
+
+
+## Leave the leftovers [param left_alone] in [param output_dir] alone from now on, as the user chose
+## in Clean Up Leftovers: the record lists them, so neither a sync's count nor the command offers them
+## again. The list lets go of each file the record owns again or that is gone. Written with the
+## record, when the list changed and the output folder has one. False when it could not be written.
+static func leave_leftovers_alone(left_alone: Array, output_dir: String) -> bool:
+	var meta := ImporterScript._read_import_meta(output_dir)
+	if meta.is_empty():
+		return true
+	var before := _left_alone_in(meta)
+	var ignored := before.duplicate()
+	for leftover in left_alone:
+		if leftover.get("file") is String:
+			ignored.append(leftover["file"])
+	ignored = _still_left_alone(ignored, _entry_files(meta.get("owned_files")))
+	if ignored == before:
+		return true
+	_set_left_alone(meta, ignored)
+	return ImporterScript.write_import_meta(output_dir, meta) == OK
+
+
+## Record in [param aliases] that the old script path [param from] leads to [param to] now, as a sync
+## records a move: an alias that led to [param from] follows it to [param to], a path a current script
+## has ([param current], folded) never leads elsewhere, since a lookup finds the real script first,
+## and no alias leads to its own path.
+static func _alias_to(aliases: Dictionary, from: String, to: String, current: Dictionary) -> void:
+	if current.has(from.to_lower()):
+		return
+	for old_path in aliases:
+		if aliases[old_path].to_lower() == from.to_lower():
+			aliases[old_path] = to
+	aliases[from] = to
+	for old_path in aliases.keys():
+		if aliases[old_path] == old_path:
+			aliases.erase(old_path)
+
+
+## Pair each leftover script of [param leftovers] with the current script it is an older copy of:
+## the one current script it shares a node id other than the start's "0" with, as a script moved in
+## StoryFlow Editor keeps its node ids. None when it shares node ids with two or more, which tells
+## neither apart, or when it can't be read. The current scripts are those the contents list names,
+## read in [param output_dir]; [code]paired_with[/code] is the key the runtime finds one by.
+static func _pair_scripts(leftovers: Array, output_dir: String) -> void:
+	if not leftovers.any(func(leftover): return leftover["kind"] == KIND_SCRIPT):
+		return
+	# Node id -> the current scripts holding it, used as a set
+	var holders := {}
+	for listed_script in _published_contents(output_dir)["scripts"]:
+		for id in _node_ids(output_dir.path_join(listed_script["path"])):
+			if not holders.has(id):
+				holders[id] = {}
+			holders[id][listed_script["path"].trim_suffix(".json")] = true
+	for leftover in leftovers:
+		if leftover["kind"] != KIND_SCRIPT:
+			continue
+		var pairs := {}
+		for id in _node_ids(leftover["file"]):
+			pairs.merge(holders.get(id, {}))
+		leftover["paired_with"] = pairs.keys()[0] if pairs.size() == 1 else ""
+
+
+## The ids of the nodes of the script file [param file], but the start's "0": none when it can't be
+## read or holds no nodes.
+static func _node_ids(file: String) -> Array:
+	var text = read_text.call(file)
+	var json := JSON.new()
+	if not text is String or json.parse(text) != OK or not json.data is Dictionary or not json.data.get("nodes") is Dictionary:
+		return []
+	var ids: Array = []
+	for id in json.data["nodes"]:
+		if str(id) != "0":
+			ids.append(str(id))
+	return ids
+
+
+## The contents list of the build the last sync published into [param output_dir], its project.json,
+## as the importer reads one ([method StoryFlowImporter.read_build_contents]).
+static func _published_contents(output_dir: String) -> Dictionary:
+	var file := output_dir.path_join("project.json")
+	var json := JSON.new()
+	if FileAccess.file_exists(file) and json.parse(FileAccess.get_file_as_string(file)) == OK and json.data is Dictionary:
+		return ImporterScript.read_build_contents(json.data)
+	return ImporterScript.read_build_contents({})
+
+
+## The files [param meta]'s record holds or leaves alone and the images used in place, canonical,
+## used as a set.
+static func _held_files(meta: Dictionary) -> Dictionary:
+	var files := {}
+	for file in _entry_files(meta.get("owned_files")) + _left_alone_in(meta):
+		files[_canonical(file)] = true
+	var in_place = meta.get("in_place_images")
+	if in_place is Dictionary:
+		for file in in_place.values():
+			if file is String:
+				files[_canonical(file)] = true
+	return files
+
+
+## The path in [param output_dir] of every .json file in its folder [param relative] (empty for the
+## output folder) and below, added to [param found]: none in a hidden folder, and none in a folder
+## below the output folder that holds project.json, the metadata or a .storyflow file, which is
+## another sync's output folder, a build folder or a StoryFlow Editor project.
+static func _json_files(output_dir: String, relative: String, found: Array) -> void:
+	var dir := DirAccess.open(output_dir if relative.is_empty() else output_dir.path_join(relative))
+	if dir == null:
+		return
+	var files: Array = []
+	var folders: Array = []
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if not name.begins_with("."):
+			if dir.current_is_dir():
+				folders.append(name)
+			else:
+				files.append(name)
+		name = dir.get_next()
+	dir.list_dir_end()
+	if not relative.is_empty() and files.any(_marks_a_project):
+		return
+	for file_name in files:
+		if file_name.get_extension().to_lower() == "json":
+			found.append(relative.path_join(file_name))
+	for folder in folders:
+		_json_files(output_dir, relative.path_join(folder), found)
+
+
+## True for the name of a file only a sync's output folder, a build folder or a StoryFlow Editor
+## project holds: project.json, the metadata or a .storyflow file.
+static func _marks_a_project(file_name: String) -> bool:
+	return file_name.to_lower() in ["project.json", ImporterScript.IMPORT_META_FILENAME] \
+		or file_name.get_extension().to_lower() == "storyflow"
+
+
+## The names of the files in [param folder] a sync may have copied there: none hidden, no script file,
+## and not Godot's .import and .uid files, which follow their file.
+static func _media_files(folder: String) -> Array:
+	var names: Array = []
+	var dir := DirAccess.open(folder)
+	if dir == null:
+		return names
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if not dir.current_is_dir() and not name.begins_with(".") \
+				and not (name.get_extension().to_lower() in ["json", "import", "uid"]):
+			names.append(name)
+		name = dir.get_next()
+	dir.list_dir_end()
+	return names
+
+
+## What Clean Up Leftovers leaves alone after this sync: what it left alone before and, when the folder
+## switched projects, every file the previous project's record held, which stays where it is and is
+## never this project's leftover.
+func _left_alone_after(plan: Dictionary) -> Array:
+	var ignored := _left_alone_in(_previous_meta)
+	if plan["switched_project"]:
+		ignored.append_array(_entry_files(_previous_meta.get("owned_files")))
+	return ignored
+
+
+## [param ignored] without the files the record owns ([param owned]), files that are gone and second
+## spellings of one file.
+static func _still_left_alone(ignored: Array, owned: Array) -> Array:
+	var skip := {}
+	for file in owned:
+		skip[_canonical(file)] = true
+	var still: Array = []
+	for file in ignored:
+		if not skip.has(_canonical(file)) and FileAccess.file_exists(file):
+			skip[_canonical(file)] = true
+			still.append(file)
+	return still
+
+
+## The file of each of a record's [param entries] that has one, read without ever failing.
+static func _entry_files(entries) -> Array:
+	var files: Array = []
+	if entries is Array:
+		for entry in entries:
+			if entry is Dictionary and entry.get("file") is String and not entry["file"].is_empty():
+				files.append(entry["file"])
+	return files
+
+
+## The files [param meta] says Clean Up Leftovers leaves alone.
+static func _left_alone_in(meta: Dictionary) -> Array:
+	var ignored: Array = []
+	var listed = meta.get("ignored_leftovers")
+	if listed is Array:
+		for file in listed:
+			if file is String and not file.is_empty():
+				ignored.append(file)
+	return ignored
+
+
+static func _set_left_alone(meta: Dictionary, ignored: Array) -> void:
+	if ignored.is_empty():
+		meta.erase("ignored_leftovers")
+	else:
+		meta["ignored_leftovers"] = ignored

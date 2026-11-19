@@ -49,6 +49,30 @@ extends SceneTree
 ##   R19 A recorded file goes only where a sync writes a file of its kind; anything else a record
 ##       names is listed and never touched.
 ##
+## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
+## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
+##   C1 Leftovers are found by path anywhere in the output folder: script files that neither the
+##      contents list nor the record names, and copies in its images, audio and media folders that no
+##      current media path flattens to.
+##   C2 Never a leftover: sidecars, the metadata, project.json, Godot's .import and .uid files, hidden
+##      files, files outside those shapes, what the record holds, another sync's output folder, a
+##      build folder or a StoryFlow Editor project inside the output folder, anything outside it.
+##      Sidecar names compare as the importer's sweep compares them, so the two never disagree.
+##   C3 Each reconciling sync counts the leftovers and names the command, in its report and the
+##      dock; a sync that reconciles nothing counts none.
+##   C4 A leftover script pairs with the one current script it shares a node id other than "0"
+##      with, and only the command pairs: a sync reads no script to count them.
+##   C5 The clean up removes the chosen leftovers through the cleanup's removal path, keeps every
+##      copy when a file that could name one can't be read, gives a removed paired script an alias and
+##      leaves what is no longer a leftover alone.
+##   C6 What the user leaves unticked, and what a project switch forgets, is left alone: neither
+##      counted nor listed, through syncs that reconcile nothing, until the record owns it again or
+##      the file is gone.
+##   C7 The dock previews each leftover ticked and removes nothing until the preview is confirmed,
+##      then acts on the ticked ones alone; it waits while a game runs or files are imported.
+##   C8 A record that can't be written is reported: the removed scripts' old paths find nothing, and
+##      syncs still count the files left unticked.
+##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
 ##   L3 With neither list the launch sweeps the folder as before.
@@ -241,6 +265,17 @@ func _initialize() -> void:
 	_test_live_sync_shows_its_report()
 	_test_unreadable_files_keep_media()
 	_test_only_files_where_syncs_write_them_go()
+
+	_test_leftovers_are_found()
+	_test_what_is_never_a_leftover()
+	_test_a_sync_counts_the_leftovers()
+	_test_leftover_scripts_pair_by_node_ids()
+	_test_clean_up_removes_the_chosen_leftovers()
+	_test_clean_up_keeps_copies_it_cant_check()
+	_test_leftovers_left_alone()
+	_test_a_switch_leaves_the_other_projects_files_alone()
+	_test_the_dock_previews_before_it_removes()
+	_test_a_record_that_cant_be_written_is_reported()
 
 	_test_old_script_path_starts_the_moved_script()
 	_test_run_script_into_a_moved_script()
@@ -2234,6 +2269,481 @@ func _test_only_files_where_syncs_write_them_go() -> void:
 
 
 # =============================================================================
+# Leftovers from syncs before the ownership record
+# =============================================================================
+
+## C1: an older StoryFlow Editor's syncs left a script StoryFlow Editor moved since, one it deleted
+## and an image no longer used, and a newer one's sync recorded only what its build has. They are found
+## by path anywhere in the output folder, scripts then media, a copy in its audio and media folders
+## too, and nothing is looked into yet.
+func _test_leftovers_are_found() -> void:
+	var out: String = _with_leftovers("c1")[1]
+	_write_text(out.path_join("images/old.png.import"), "[remap]\n")
+	_write_text(out.path_join("audio/old.mp3"), "ID3")
+	_write_text(out.path_join("media/old.bin"), "data")
+	var found := ReconcileScript.find_leftovers(out)
+	_check("C1 the leftovers are found, scripts then media, each by path (got %s)" % [_files_of(found)],
+		_files_of(found) == [out.path_join("act1/old/notes.json"), out.path_join("scripts/intro.json"),
+			out.path_join("audio/old.mp3"), out.path_join("images/old.png"), out.path_join("media/old.bin")])
+	var kinds := found.map(func(leftover): return leftover["kind"])
+	_check("C1 each with its kind (got %s)" % [kinds], kinds == [SCRIPT, SCRIPT, MEDIA, MEDIA, MEDIA])
+	var paths := found.map(func(leftover): return leftover["path"])
+	_check("C1 each with its path in the output folder (got %s)" % [paths],
+		paths == ["act1/old/notes.json", "scripts/intro.json", "audio/old.mp3", "images/old.png", "media/old.bin"])
+	_check("C1 found by path alone: nothing is paired or looked into yet", found.all(func(leftover):
+		return leftover["paired_with"] == "" and leftover["used_by"] == [] and leftover["unreadable"] == ""))
+
+
+## C2: a leftover is a file of a shape syncs write that no sync accounts for. Nothing else ever is,
+## and nothing in a folder below the output folder that is another sync's output folder, a build
+## folder or a StoryFlow Editor project, nor anything outside it. Sidecar names are compared as the
+## importer's sweep compares them: the leftover scripts are exactly what the sweep would load.
+func _test_what_is_never_a_leftover() -> void:
+	var build := _temp("c2/build")
+	var out := _temp("c2/out")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
+	_reconciled_sync(build, out)
+	for relative in [
+		# Sidecars at the root and named like one deeper down
+		"global-variables.json", "character-index.json", "localization.json", "act1/characters.json", "act1/data-assets.json",
+		# Godot's own files beside a copy, and hidden ones
+		"images/bg.png.import", "images/bg.png.uid", ".hidden/old.json", "images/.old.png",
+		# Not where a sync writes a file of its kind
+		"notes.txt", "old.png", "art/old.png", "images/sub/old.png", "scripts/old.txt",
+		# Another sync's output folder inside this one, a build folder and a StoryFlow Editor project
+		"chapter2/project.json", "chapter2/" + META_NAME, "chapter2/scripts/x.json",
+		"exports/build/project.json", "exports/build/scripts/y.json",
+		"sf/game.storyflow", "sf/dialogue-tags.json", "sf/content/data/z.json", "sf/build/scripts/main.json",
+	]:
+		_write_text(out.path_join(relative), "{}")
+	_write_text(_temp("c2/elsewhere").path_join("scripts/w.json"), "{}")
+	var found := ReconcileScript.find_leftovers(out)
+	_check("C2 nothing a sync accounts for, and nothing of another shape or place, is a leftover (got %s)" % [_files_of(found)],
+		found.is_empty())
+	# A copy a current media path flattens to that the record doesn't hold, as after an import with
+	# errors that copied it, is no leftover either
+	var meta := _read_meta(out)
+	meta["owned_files"] = meta["owned_files"].filter(func(entry): return entry["kind"] != MEDIA)
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+	found = ReconcileScript.find_leftovers(out)
+	_check("C2 a copy a current media path flattens to is no leftover, held or not (got %s)" % [_files_of(found)], found.is_empty())
+
+	# The same files in a folder the importer sweeps, with no list of its scripts, and in an output
+	# folder whose contents list names none of them
+	var swept := _temp("c2/swept")
+	var listed := _temp("c2/listed")
+	var names := ["characters.json", "data-assets.json", "character-index.json", "localization.json", "global-variables.json"]
+	for folder in [swept, listed]:
+		for i in names.size():
+			var cased: String = names[i].substr(0, 1).to_upper() + names[i].substr(1)
+			_write_text(folder.path_join("exact%d/%s" % [i, names[i]]), JSON.stringify(_script_json("")))
+			_write_text(folder.path_join("cased%d/%s" % [i, cased]), JSON.stringify(_script_json("")))
+	_write_text(swept.path_join("project.json"), JSON.stringify({"metadata": {"title": "Swept"}}))
+	_write_text(listed.path_join("project.json"), JSON.stringify({"projectId": PROJECT_ID, "contents": {"scripts": [], "media": []}}))
+	_write_text(listed.path_join(META_NAME), JSON.stringify({"script_paths": []}))
+	var loaded := _script_names(ImporterScript.new().load_project_local(swept))
+	_check("C2 [setup] the sweep loads a sidecar's name in other letter case as a script, never the name itself (got %s)" % [loaded],
+		loaded.size() == names.size() and loaded.all(func(script_path): return script_path.begins_with("cased")))
+	var leftover_scripts := _sorted(ReconcileScript.find_leftovers(listed).map(func(leftover): return leftover["path"].trim_suffix(".json")))
+	_check("C2 the leftover scripts are exactly what the importer's sweep loads (got %s)" % [leftover_scripts],
+		leftover_scripts == loaded)
+
+
+## C3: each reconciling sync counts the leftovers it can see, by path, and names the command that
+## cleans them up as the dock shows it; the dock shows the sentence with the sync's report. A sync
+## that reconciles nothing counts none, and once they are cleaned up the next sync counts none.
+func _test_a_sync_counts_the_leftovers() -> void:
+	var made := _with_leftovers("c3")
+	var build: String = made[0]
+	var out: String = made[1]
+	var report := _reconciled_sync(build, out)
+	_check("C3 a reconciling sync counts the leftovers (got %s)" % report.get("leftovers"), report.get("leftovers") == 3)
+	_check("C3 and names the command where the dock shows it (got %s)" % ReconcileScript.leftovers_note(3),
+		ReconcileScript.leftovers_note(3) == "Earlier syncs left 3 files that no sync tracks. To review them, press Clean Up Leftovers... in the StoryFlow Editor dock.")
+	_check("C3 one leftover is one file (got %s)" % ReconcileScript.leftovers_note(1),
+		ReconcileScript.leftovers_note(1) == "Earlier syncs left 1 file that no sync tracks. To review it, press Clean Up Leftovers... in the StoryFlow Editor dock.")
+	_with_dock(_check_the_leftovers_note.bind(build, out))
+
+	ReconcileScript.new().clean_up_leftovers(ReconcileScript.find_leftovers(out), out)
+	report = _reconciled_sync(build, out)
+	_check("C3 once they are cleaned up the next sync counts none (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+
+	# Syncs that reconcile nothing: a build from an older StoryFlow Editor, and one of another project
+	var again := _with_leftovers("c3/again")
+	_export_nodes(again[0], _current_story(), ["images/bg.png"], false)
+	report = _reconciled_sync(again[0], again[1])
+	_check("C3 a build from an older StoryFlow Editor counts none (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+	_check("C3 and with no contents list to tell what is current, the command finds none either",
+		ReconcileScript.find_leftovers(again[1]).is_empty())
+	_export_nodes(again[0], _current_story(), ["images/bg.png"], true, {"projectId": OTHER_PROJECT_ID})
+	report = _reconciled_sync(again[0], again[1])
+	_check("C3 [setup] the folder switched projects", str(report.get("not_reconciled")).contains("switched"))
+	_check("C3 nor does a switch to another project (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+
+
+func _check_the_leftovers_note(dock, build: String, out: String) -> void:
+	dock._output_path_edit.text = out
+	dock._project_path_edit.text = build
+	dock._on_import_pressed()
+	var note := ReconcileScript.leftovers_note(3)
+	_check("C3 the dock shows the sentence with the sync's report (got %s)" % dock._report_label.text,
+		dock._report_label.text.contains(note))
+	_check("C3 the dock's button is named as the sentence names it (got %s)" % dock._cleanup_button.text,
+		dock._cleanup_button.text == "Clean Up Leftovers..." and note.contains(dock._cleanup_button.text))
+
+
+## C4: Clean Up Leftovers pairs each leftover script with the one current script it shares a node id
+## other than the start's "0" with, as a moved script keeps its node ids. One sharing only "0", one
+## sharing node ids with two current scripts and one that can't be read pair with none. A sync never
+## pairs: it reads no script file to count them, and records no alias for them. The stand-in read is
+## put back after, however the checks end.
+func _test_leftover_scripts_pair_by_node_ids() -> void:
+	var real_read: Callable = ReconcileScript.read_text
+	_check_the_pairs(real_read)
+	ReconcileScript.read_text = real_read
+
+
+func _check_the_pairs(real_read: Callable) -> void:
+	var build := _temp("c4/build")
+	var out := _temp("c4/out")
+	_export_nodes(build, {"scripts/main.json": [MAIN_ID, ["n_main"]], "act1/intro.json": [INTRO_ID, ["n_intro_1", "n_intro_2"]],
+		"act2/side.json": [ID_A, ["n_side"]]})
+	_reconciled_sync(build, out)
+	var bodies := {
+		"scripts/intro.json": _nodes(["n_intro_2", "n_gone"]),
+		"scripts/start_only.json": _nodes([]),
+		"scripts/both.json": _nodes(["n_main", "n_side"]),
+	}
+	for path in bodies:
+		_write_text(out.path_join(path), JSON.stringify({"nodes": bodies[path], "connections": []}, "\t"))
+	_write_text(out.path_join("scripts/garbled.json"), "{ not json")
+	_write_text(out.path_join("scripts/listed_nodes.json"), JSON.stringify({"nodes": ["n_main"]}))
+
+	var reads: Array = []
+	ReconcileScript.read_text = func(path: String):
+		reads.append(path)
+		return real_read.call(path)
+	var report := _reconciled_sync(build, out)
+	ReconcileScript.read_text = real_read
+	_check("C4 [setup] a sync counts the five (got %s)" % report.get("leftovers"), report.get("leftovers") == 5)
+	_check("C4 a sync reads no script to count them, so it never pairs (read %s)" % [reads],
+		not reads.any(func(path): return str(path).get_extension().to_lower() == "json"))
+	_check("C4 and records no alias for them (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {})
+	_check("C4 and leaves them where they are", bodies.keys().all(func(path): return FileAccess.file_exists(out.path_join(path))))
+
+	var pairs := {}
+	for leftover in ReconcileScript.preview_leftovers(out):
+		pairs[leftover["path"]] = leftover["paired_with"]
+	_check("C4 a script sharing a node id with one current script pairs with it (got %s)" % pairs.get("scripts/intro.json"),
+		pairs.get("scripts/intro.json") == "act1/intro")
+	_check("C4 one sharing only the start's 0 pairs with none (got %s)" % pairs.get("scripts/start_only.json"),
+		pairs.get("scripts/start_only.json") == "")
+	_check("C4 one sharing node ids with two current scripts pairs with none (got %s)" % pairs.get("scripts/both.json"),
+		pairs.get("scripts/both.json") == "")
+	_check("C4 one that can't be read pairs with none (got %s)" % pairs.get("scripts/garbled.json"),
+		pairs.get("scripts/garbled.json") == "")
+	_check("C4 nor one whose nodes are not a set of nodes (got %s)" % pairs.get("scripts/listed_nodes.json"),
+		pairs.get("scripts/listed_nodes.json") == "")
+
+
+## C5: the clean up takes each chosen leftover the way a sync removes a file it owns: to the trash with
+## its .import, a copy the project names kept and listed with what uses it, one the trash refuses kept
+## and listed, a script never looked for, the folders it emptied pruned and never the output root. A
+## removed script that pairs with a current one gets an alias from its old path to its pair's, an
+## alias that led to its old path follows it there, and a kept one gets none. What is no longer a
+## leftover is left as it is.
+func _test_clean_up_removes_the_chosen_leftovers() -> void:
+	var folder := _inside("c5")
+	var build := folder.path_join("build")
+	var out := folder.path_join("out")
+	_export_nodes(build, {"scripts/main.json": [MAIN_ID, ["n_main"]], "act1/intro.json": [INTRO_ID, ["n_intro"]],
+		"act2/side.json": [ID_A, ["n_side"]]}, ["images/bg.png"])
+	_reconciled_sync(build, out)
+	var intro := out.path_join("scripts/intro.json")
+	var side := out.path_join("scripts/side.json")
+	var notes := out.path_join("scripts/notes.json")
+	var deep := out.path_join("act1/old/deep.json")
+	var old := out.path_join("images/old.png")
+	var used := out.path_join("images/used.png")
+	_write_text(intro, JSON.stringify({"nodes": _nodes(["n_intro"]), "connections": []}))
+	_write_text(side, JSON.stringify({"nodes": _nodes(["n_side"]), "connections": []}))
+	_write_text(notes, JSON.stringify(_script_json("")))
+	_write_text(deep, JSON.stringify(_script_json("")))
+	_write_png(old, Color(0.5, 0.5, 0.5))
+	_write_png(used, Color(0.6, 0.5, 0.5))
+	_write_text(old + ".import", "[remap]\n")
+	var level := folder.path_join("levels/level.tscn")
+	_write_text(level, "[gd_scene load_steps=3 format=3]\n\n"
+		+ "[ext_resource type=\"Texture2D\" path=\"%s\" id=\"1_used\"]\n" % used
+		+ "[ext_resource type=\"JSON\" path=\"%s\" id=\"2_notes\"]\n\n" % notes
+		+ "[node name=\"Level\" type=\"Node2D\"]\n")
+	# An alias to intro's old path, as a hand edit can leave one
+	var meta := _read_meta(out)
+	meta["script_aliases"] = {"scripts/older": "scripts/intro"}
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+	var owned_before := _owned_files(out)
+
+	var chosen := ReconcileScript.find_leftovers(out)
+	_check("C5 [setup] six leftovers (got %s)" % [_files_of(chosen)], chosen.size() == 6)
+	_trashed.clear()
+	_trash_refuses = [_global(side)]
+	var report: Dictionary = ReconcileScript.new().clean_up_leftovers(chosen, out)
+	_trash_refuses = []
+	_check("C5 each goes to the trash with its .import when it has one, the one the trash refuses included (got %s)" % [_trashed],
+		_sorted(_trashed) == _sorted([intro, side, notes, deep, old, old + ".import"].map(_global)))
+	_check("C5 they are gone, but the one the trash refused",
+		[intro, notes, deep, old, old + ".import"].all(func(file): return not FileAccess.file_exists(file)) and FileAccess.file_exists(side))
+	_check("C5 the copy a scene names stays", FileAccess.file_exists(used))
+	_check("C5 a script needs no such check: the one a scene names goes", not FileAccess.file_exists(notes))
+	var removed: Array = report.get("removed", [])
+	_check("C5 the report lists each removal as left behind by an earlier sync (got %s)" % [removed], removed.size() == 4
+		and [intro, notes, deep, old].all(func(file): return removed.any(func(line): return line.contains(file) and line.contains("an earlier sync left it behind"))))
+	var kept: Array = report.get("kept", [])
+	_check("C5 and what it kept, with why (got %s)" % [kept], kept.size() == 2
+		and kept.any(func(line): return line.contains(used) and line.contains(level))
+		and kept.any(func(line): return line.contains(side) and line.contains("trash")))
+	var aliases = _read_meta(out).get("script_aliases")
+	_check("C5 the removed paired script leads to its pair, the alias that led to it follows, the kept one gets none (got %s)" % [aliases],
+		aliases == {"scripts/older": "act1/intro", "scripts/intro": "act1/intro"})
+	_check("C5 the report lists both aliases (got %s)" % [report.get("aliased")], report.get("aliased", []).size() == 2)
+	_check("C5 a folder it emptied is pruned", not DirAccess.dir_exists_absolute(out.path_join("act1/old")))
+	_check("C5 one still holding a file stays, and so does the output root",
+		DirAccess.dir_exists_absolute(out.path_join("act1")) and DirAccess.dir_exists_absolute(out))
+	_check("C5 the record is as it was", _owned_files(out) == owned_before)
+	var left := ReconcileScript.find_leftovers(out)
+	_check("C5 what it kept is still a leftover (got %s)" % [_files_of(left)], _files_of(left) == [side, used])
+
+	# What is no longer a leftover, or never was one, is left as it is: a current script, a copy the
+	# record holds, a file gone since, a script of another sync's output folder inside this one
+	var inner := out.path_join("chapter2/scripts/x.json")
+	_write_text(out.path_join("chapter2/project.json"), "{}")
+	_write_text(inner, JSON.stringify(_script_json("")))
+	_trashed.clear()
+	report = ReconcileScript.new().clean_up_leftovers([
+		{"kind": SCRIPT, "file": out.path_join("scripts/main.json")},
+		{"kind": MEDIA, "file": out.path_join("images/bg.png")},
+		{"kind": SCRIPT, "file": intro},
+		{"kind": SCRIPT, "file": inner},
+	], out)
+	_check("C5 nothing that is no longer a leftover goes (got %s)" % [_trashed], _trashed.is_empty() and FileAccess.file_exists(inner))
+	_check("C5 and the report says nothing (got %s)" % [report], _says_nothing(report))
+
+	# The alias rules on their own: a path a current script has never leads elsewhere, and no alias
+	# leads to its own path
+	var swapped := {"act1/intro": "scripts/intro"}
+	ReconcileScript._alias_to(swapped, "scripts/intro", "act1/intro", {"act1/intro": true})
+	_check("C5 an alias that would lead to its own path goes (got %s)" % [swapped], swapped == {"scripts/intro": "act1/intro"})
+	var real := {}
+	ReconcileScript._alias_to(real, "act1/intro", "scripts/other", {"act1/intro": true})
+	_check("C5 a path a current script has never leads elsewhere (got %s)" % [real], real.is_empty())
+
+
+## C5: a file that could name a copy and can't be read keeps every leftover copy, as it keeps a sync's
+## own: the preview says what uses one can't be told, naming that file, and the clean up keeps the
+## copy and lists it. Scripts still go. The stand-in read is put back after, however the checks end.
+func _test_clean_up_keeps_copies_it_cant_check() -> void:
+	var real_read: Callable = ReconcileScript.read_text
+	_check_copies_it_cant_check(real_read)
+	ReconcileScript.read_text = real_read
+
+
+func _check_copies_it_cant_check(real_read: Callable) -> void:
+	var out: String = _with_leftovers("c5u")[1]
+	var old := out.path_join("images/old.png")
+	var broken := _inside("c5u").path_join("levels/broken.tscn")
+	_write_text(broken, "[gd_scene format=3]\n")
+	ReconcileScript.read_text = func(path: String): return null if path == broken else real_read.call(path)
+	var previewed := {}
+	for leftover in ReconcileScript.preview_leftovers(out):
+		previewed[leftover["path"]] = leftover
+	_check("C5 the preview tells what uses a copy can't be told, naming what it could not read (got %s)" % [previewed.get("images/old.png")],
+		previewed.has("images/old.png") and previewed["images/old.png"]["unreadable"] == broken)
+	_check("C5 and the dock shows it so (got %s)" % (DockScript._used_by_text(previewed["images/old.png"]) if previewed.has("images/old.png") else ""),
+		previewed.has("images/old.png") and DockScript._used_by_text(previewed["images/old.png"]) == "Can't tell: %s can't be read" % broken)
+	_trashed.clear()
+	var report: Dictionary = ReconcileScript.new().clean_up_leftovers(ReconcileScript.find_leftovers(out), out)
+	_check("C5 the clean up keeps the copy, and the scripts go (got %s)" % [_trashed], FileAccess.file_exists(old)
+		and _sorted(_trashed) == _sorted([out.path_join("act1/old/notes.json"), out.path_join("scripts/intro.json")].map(_global)))
+	_check("C5 and lists the copy, naming what it could not read (got %s)" % [report.get("kept")],
+		report.get("kept", []).size() == 1 and report["kept"][0].contains(old) and report["kept"][0].contains(broken))
+
+
+## C6: leftovers the user leaves unticked stay, and the record leaves them alone: neither a sync's
+## count nor the command offers them again. The list stays through syncs that reconcile nothing, and
+## lets go of a file once the record owns it again or it is gone.
+func _test_leftovers_left_alone() -> void:
+	var made := _with_leftovers("c6")
+	var build: String = made[0]
+	var out: String = made[1]
+	var notes := out.path_join("act1/old/notes.json")
+	var intro := out.path_join("scripts/intro.json")
+	var old := out.path_join("images/old.png")
+	var leftovers := ReconcileScript.find_leftovers(out)
+	_trashed.clear()
+	ReconcileScript.new().clean_up_leftovers(leftovers.filter(func(leftover): return leftover["file"] == old), out)
+	ReconcileScript.leave_leftovers_alone(leftovers.filter(func(leftover): return leftover["file"] != old), out)
+	_check("C6 only the ticked one goes (got %s)" % [_trashed], _trashed == [_global(old)])
+	_check("C6 the unticked ones stay", FileAccess.file_exists(notes) and FileAccess.file_exists(intro))
+	_check("C6 the record leaves them alone (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers")) == _sorted([notes, intro]))
+	_check("C6 the command no longer lists them", ReconcileScript.find_leftovers(out).is_empty())
+	var report := _reconciled_sync(build, out)
+	_check("C6 the next sync counts none (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+	_check("C6 and keeps the list with the record (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers")) == _sorted([notes, intro]))
+
+	# Syncs that reconcile nothing keep it: an import with errors, then a build older than the last
+	_export_nodes(build, _current_story(), ["images/bg.png", "art/other.png"])
+	DirAccess.make_dir_recursive_absolute(out.path_join("images/other.png"))
+	var failing := ImporterScript.new()
+	var failing_project = failing.import_project(build, out)
+	_check("C6 [setup] the import has an error (got %d)" % failing.get_error_count(), failing.get_error_count() == 1)
+	ReconcileScript.new().after_import(failing, failing_project, build, out)
+	_check("C6 an import with errors keeps the list (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers")) == _sorted([notes, intro]))
+	DirAccess.remove_absolute(out.path_join("images/other.png"))
+	var older := {"metadata": {"title": "ReconcileTest", "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z"}}
+	_export_nodes(build, _current_story(), ["images/bg.png"], true, older)
+	report = _reconciled_sync(build, out)
+	_check("C6 [setup] the older build reconciles nothing", str(report.get("not_reconciled")).contains("older"))
+	_check("C6 an older build keeps the list (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers")) == _sorted([notes, intro]))
+
+	# StoryFlow Editor puts a script at notes' path: the record owns that file again
+	var story := _current_story()
+	story["act1/old/notes.json"] = [ID_B, ["n_notes"]]
+	_export_nodes(build, story, ["images/bg.png"])
+	_reconciled_sync(build, out)
+	_check("C6 the list lets go of a file the record owns again (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_read_meta(out).get("ignored_leftovers") == [intro])
+	DirAccess.remove_absolute(intro)
+	_reconciled_sync(build, out)
+	_check("C6 and of a file that is gone (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		not _read_meta(out).has("ignored_leftovers"))
+
+
+## C6: a build of another project switches the folder. What the previous project's record held stays
+## where it is and is left alone, so neither the new project's count nor its command offers it. Back
+## to the first project, its files are its own again and the other's are left alone instead.
+func _test_a_switch_leaves_the_other_projects_files_alone() -> void:
+	var build := _temp("c6s/build")
+	var out := _temp("c6s/out")
+	var project_a := {"a/one.json": [ID_A, ["n_one"]]}
+	var project_b := {"b/two.json": [ID_B, ["n_two"]]}
+	_export_nodes(build, project_a, ["images/a.png"])
+	_reconciled_sync(build, out)
+	var files_of_a := _sorted(_owned_files(out).map(func(entry): return entry["file"]))
+	_check("C6 [setup] the first project records its script and its image (got %s)" % [files_of_a], files_of_a.size() == 2)
+
+	_export_nodes(build, project_b, ["images/b.png"], true, {"projectId": OTHER_PROJECT_ID})
+	var report := _reconciled_sync(build, out)
+	_check("C6 [setup] the folder switched projects", str(report.get("not_reconciled")).contains("switched"))
+	_check("C6 the first project's files stay", files_of_a.all(func(file): return FileAccess.file_exists(file)))
+	_check("C6 and are left alone (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers", [])) == files_of_a)
+	report = _reconciled_sync(build, out)
+	_check("C6 [setup] the other project's next sync reconciles (got %s)" % report.get("not_reconciled"), report.get("not_reconciled") == "")
+	_check("C6 it counts none of the first project's files (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+	_check("C6 and the command lists none of them", ReconcileScript.find_leftovers(out).is_empty())
+
+	var files_of_b := _sorted(_owned_files(out).map(func(entry): return entry["file"]))
+	_export_nodes(build, project_a, ["images/a.png"])
+	_reconciled_sync(build, out)
+	_check("C6 back to the first project, its files are its own again and the other's are left alone (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		_sorted(_read_meta(out).get("ignored_leftovers", [])) == files_of_b)
+	report = _reconciled_sync(build, out)
+	_check("C6 its next sync counts none of the other's files (got %s)" % report.get("leftovers"), report.get("leftovers") == 0)
+
+
+## C7: the dock's Clean Up Leftovers previews each leftover, ticked, with its path, kind, what uses it
+## and its pair, and removes nothing until the preview is confirmed; then it acts on the ticked ones
+## alone, leaves the unticked ones alone and shows what it did. While a game runs from the editor or
+## files are imported it waits and says why, at the press and at the confirm. The real dock is driven.
+func _test_the_dock_previews_before_it_removes() -> void:
+	_with_dock(_check_the_clean_up_preview.bind(_with_leftovers("c7")[1]))
+
+
+func _check_the_clean_up_preview(dock, out: String) -> void:
+	var notes := out.path_join("act1/old/notes.json")
+	var intro := out.path_join("scripts/intro.json")
+	var old := out.path_join("images/old.png")
+	var meta_before := _read_text(out.path_join(META_NAME))
+	dock._output_path_edit.text = out
+	var waiting := "A game is running from the editor. Stop it, then press Clean Up Leftovers... again."
+	dock._busy_reason = func(): return waiting
+	_trashed.clear()
+	dock._on_clean_up_pressed()
+	_check("C7 while a game runs it says why (got %s)" % dock._report_label.text, dock._report_label.text == waiting)
+	_check("C7 and shows no preview", not dock._leftovers_dialog.visible)
+
+	dock._busy_reason = func(): return ""
+	dock._on_clean_up_pressed()
+	_check("C7 the preview shows", dock._leftovers_dialog.visible)
+	var rows := _preview_rows(dock)
+	_check("C7 it lists each leftover ticked, with its kind, what uses it and its pair (got %s)" % [rows], rows == [
+		[true, notes, "Script", "Nothing loads it", "None"],
+		[true, intro, "Script", "Nothing loads it", "act1/intro"],
+		[true, old, "Media", "Nothing", "None"],
+	])
+	_check("C7 nothing goes before the confirm",
+		_trashed.is_empty() and [notes, intro, old].all(func(file): return FileAccess.file_exists(file)))
+	_check("C7 and the metadata is as it was", _read_text(out.path_join(META_NAME)) == meta_before)
+	dock._leftovers_dialog.hide()
+	_check("C7 closing the preview removes nothing",
+		_trashed.is_empty() and _read_text(out.path_join(META_NAME)) == meta_before)
+
+	dock._on_clean_up_pressed()
+	_tick(dock, notes, false)
+	dock._busy_reason = func(): return waiting
+	dock._on_leftovers_confirmed()
+	_check("C7 the confirm waits too while a game runs (got %s)" % [_trashed], _trashed.is_empty() and dock._report_label.text == waiting)
+	dock._busy_reason = func(): return ""
+	dock._on_leftovers_confirmed()
+	_check("C7 the confirm takes the ticked ones to the trash (got %s)" % [_trashed], _sorted(_trashed) == _sorted([intro, old].map(_global)))
+	_check("C7 the unticked one stays, left alone (got %s)" % [_read_meta(out).get("ignored_leftovers")],
+		FileAccess.file_exists(notes) and _read_meta(out).get("ignored_leftovers") == [notes])
+	_check("C7 the paired script's old path leads to its pair (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {"scripts/intro": "act1/intro"})
+	var shown: String = dock._report_label.text
+	_check("C7 the dock shows what it did (got %s)" % shown, shown.contains(intro) and shown.contains(old)
+		and shown.contains("Left 1 file alone, and syncs no longer count it."))
+
+	dock._on_clean_up_pressed()
+	_check("C7 with nothing left it says so (got %s)" % dock._report_label.text,
+		dock._report_label.text == "Clean Up Leftovers found nothing to clean up in %s." % out)
+
+
+## C8: when the record can't be written, the dock says so after the clean up: the removed scripts'
+## old paths find nothing, and it does not claim to have left the unticked files alone. The real
+## dock is driven.
+func _test_a_record_that_cant_be_written_is_reported() -> void:
+	_with_dock(_check_a_record_that_cant_be_written.bind(_with_leftovers("c8")[1]))
+
+
+func _check_a_record_that_cant_be_written(dock, out: String) -> void:
+	var intro := out.path_join("scripts/intro.json")
+	var meta_before := _read_text(out.path_join(META_NAME))
+	dock._output_path_edit.text = out
+	dock._on_clean_up_pressed()
+	_tick(dock, out.path_join("act1/old/notes.json"), false)
+	_tick(dock, out.path_join("images/old.png"), false)
+	# A folder where the record's new copy is staged, so it can't be written
+	var staging := out.path_join(META_NAME + ".tmp")
+	DirAccess.make_dir_recursive_absolute(staging)
+	_trashed.clear()
+	dock._on_leftovers_confirmed()
+	DirAccess.remove_absolute(staging)
+	_check("C8 [setup] the ticked script goes (got %s)" % [_trashed], _trashed == [_global(intro)])
+	_check("C8 [setup] the record is as it was", _read_text(out.path_join(META_NAME)) == meta_before)
+	var shown: String = dock._report_label.text
+	_check("C8 the dock says the removed script's old path finds nothing (got %s)" % shown,
+		shown.contains("Could not write %s, so the old paths of the removed scripts find nothing." % out.path_join(META_NAME)))
+	_check("C8 and that syncs still count the files left unticked",
+		shown.contains("so syncs still count the files left unticked.") and not shown.contains("Left 2 files alone"))
+
+
+# =============================================================================
 # Old paths at runtime
 # =============================================================================
 
@@ -3284,3 +3794,71 @@ func _write_save(what: String, coins: Array) -> String:
 	# Unsorted, so the characters keep the order they are given in
 	_write_text(SaveScript.SAVE_DIR + slot + ".json", JSON.stringify(save, "\t", false))
 	return slot
+
+
+# =============================================================================
+# Leftover helpers
+# =============================================================================
+
+## An output folder as syncs from before the ownership record leave one, synced once since: an older
+## StoryFlow Editor's build of scripts/main, scripts/intro and act1/old/notes using images/bg.png and
+## images/old.png, then a newer one's that moved intro to act1 and dropped notes and old.png. The
+## leftovers are scripts/intro.json, act1/old/notes.json and images/old.png. Returns [build, out].
+func _with_leftovers(name: String) -> Array:
+	var build := _temp(name + "/build")
+	var out := _temp(name + "/out")
+	_export_nodes(build, {"scripts/main.json": ["", ["n_main"]], "scripts/intro.json": ["", ["n_intro_1", "n_intro_2"]],
+		"act1/old/notes.json": ["", ["n_notes"]]}, ["images/bg.png", "images/old.png"], false)
+	_sync(build, out)
+	_export_nodes(build, _current_story(), ["images/bg.png"])
+	_reconciled_sync(build, out)
+	return [build, out]
+
+
+## The scripts of _with_leftovers' newer build: main, and intro moved to act1 with its node ids.
+static func _current_story() -> Dictionary:
+	return {"scripts/main.json": [MAIN_ID, ["n_main"]], "act1/intro.json": [INTRO_ID, ["n_intro_1", "n_intro_2"]]}
+
+
+## Export a build into [param build] as _export does, each script of [param bodies] (build path ->
+## [id, node ids]) holding the start node and a line for each of its node ids.
+func _export_nodes(build: String, bodies: Dictionary, media: Array = [], manifest: bool = true, extra: Dictionary = {}) -> void:
+	var ids := {}
+	for path in bodies:
+		ids[path] = bodies[path][0]
+	_export(build, ids, media, manifest, extra)
+	for path in bodies:
+		var file := build.path_join(path)
+		var script: Dictionary = JSON.parse_string(_read_text(file))
+		script["nodes"] = _nodes(bodies[path][1])
+		_write_text(file, JSON.stringify(script, "\t"))
+
+
+## A script's nodes: the start and a line for each of [param ids].
+static func _nodes(ids: Array) -> Dictionary:
+	var nodes := {"0": {"type": "start"}}
+	for id in ids:
+		nodes[id] = {"type": "dialogue", "text": id}
+	return nodes
+
+
+static func _files_of(leftovers: Array) -> Array:
+	return leftovers.map(func(leftover): return leftover["file"])
+
+
+## Each row of the dock's Clean Up Leftovers preview: [ticked, file, kind, used by, pair].
+static func _preview_rows(dock) -> Array:
+	var rows: Array = []
+	var tree_root: TreeItem = dock._leftovers_tree.get_root()
+	if tree_root == null:
+		return rows
+	for item in tree_root.get_children():
+		rows.append([item.is_checked(0), item.get_text(0), item.get_text(1), item.get_text(2), item.get_text(3)])
+	return rows
+
+
+## Tick or untick the row of [param file] in the dock's Clean Up Leftovers preview, as the user does.
+static func _tick(dock, file: String, ticked: bool) -> void:
+	for item in dock._leftovers_tree.get_root().get_children():
+		if item.get_text(0) == file:
+			item.set_checked(0, ticked)

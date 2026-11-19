@@ -23,9 +23,17 @@ const IMPORT_META_TEMP_SUFFIX := ".tmp"
 ## Version of the ownership record the metadata keeps.
 const RECORD_VERSION := 1
 
-## Keys of the ownership record in the metadata, see [method _ownership_record].
+## Keys of the ownership record in the metadata, see [method _ownership_record]. The editor's cleanup
+## alone writes ignored_leftovers, the files its Clean Up Leftovers leaves alone; an import that keeps
+## the record keeps that list too.
 const RECORD_KEYS: Array[String] = ["record_version", "project_id", "last_reconciled_export",
-	"owned_files", "script_aliases", "character_aliases"]
+	"owned_files", "script_aliases", "character_aliases", "ignored_leftovers"]
+
+## The files the export and the import write beside the scripts, by name: the sweep of a folder never
+## loads one as a script. The editor's cleanup compares names with this list the same way, so the two
+## never disagree on what a script's file is.
+const SIDECAR_FILENAMES: Array[String] = ["project.json", "project.storyflow", "global-variables.json",
+	"characters.json", "data-assets.json", "character-index.json", "localization.json", IMPORT_META_FILENAME]
 
 ## Non-fatal failures recorded during the current import: media copies,
 ## build-directory copies, directory creation, the metadata write and listed
@@ -349,11 +357,11 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	if listed_in.is_empty():
 		for script_file in _find_json_files_recursive(build_dir):
 			var filename := script_file.get_file()
-			# Skip non-script files. EVERY sidecar the export writes must be listed here: a
-			# reload with no list of its scripts re-runs this sweep on every launch, so an
-			# unlisted sidecar is imported as a phantom script named after its filename,
-			# silently, in shipped games.
-			if filename in ["project.json", "project.storyflow", "global-variables.json", "characters.json", "data-assets.json", "character-index.json", "localization.json", IMPORT_META_FILENAME]:
+			# Skip non-script files. EVERY sidecar the export writes must be in
+			# SIDECAR_FILENAMES: a reload with no list of its scripts re-runs this sweep on
+			# every launch, so an unlisted sidecar is imported as a phantom script named
+			# after its filename, silently, in shipped games.
+			if filename in SIDECAR_FILENAMES:
 				continue
 
 			var relative := _make_relative(script_file, build_dir)
