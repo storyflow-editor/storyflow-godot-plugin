@@ -121,12 +121,13 @@ func _ready() -> void:
 	_auto_load_project()
 
 
-## Attempt to load the project from the local copy in the output directory.
-func _auto_load_project() -> void:
-	if not FileAccess.file_exists(DEFAULT_IMPORT_META_PATH):
+## Attempt to load the project from the local copy in the output directory, as the
+## import metadata at [param meta_path] names it.
+func _auto_load_project(meta_path: String = DEFAULT_IMPORT_META_PATH) -> void:
+	if not FileAccess.file_exists(meta_path):
 		return
 
-	var file := FileAccess.open(DEFAULT_IMPORT_META_PATH, FileAccess.READ)
+	var file := FileAccess.open(meta_path, FileAccess.READ)
 	if not file:
 		return
 
@@ -138,7 +139,7 @@ func _auto_load_project() -> void:
 	var meta: Dictionary = json.data
 	var output_dir: String = meta.get("output_dir", "")
 	if output_dir.is_empty():
-		output_dir = DEFAULT_IMPORT_META_PATH.get_base_dir()
+		output_dir = meta_path.get_base_dir()
 
 	# Load from the local copy inside the project (output_dir IS the build dir now)
 	var importer := StoryFlowImporter.new()

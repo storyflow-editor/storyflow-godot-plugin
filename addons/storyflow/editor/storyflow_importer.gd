@@ -349,10 +349,16 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 			_import_script_file(project, build_dir, output_dir, script_file, script_path)
 	else:
 		for relative in listed_files:
+			# A listed script outside the folder or not there is reported, never looked
+			# for elsewhere
+			if not _stays_inside(relative):
+				_error_count += 1
+				push_error("StoryFlow: %s is listed in %s but lies outside %s, so it is not loaded" % [
+					relative, listed_in, build_dir])
+				continue
 			var script_path := _normalize_script_path(relative)
 			if project.scripts.has(script_path):
 				continue
-			# A listed script that isn't there is reported, never looked for elsewhere
 			var script_file := build_dir.path_join(relative)
 			if not _import_script_file(project, build_dir, output_dir, script_file, script_path):
 				_error_count += 1
@@ -382,10 +388,10 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 				_error_count += 1
 				push_error("StoryFlow: Failed to remove stale localization sidecar: %s" % error_string(remove_error))
 
-	# Save metadata so the manager can reload from the local copy. Only an import with no
-	# errors writes it: one that failed partway leaves the metadata of the last clean import,
-	# and its record, as they were.
-	if norm_build != norm_output and _error_count == 0:
+	# Save metadata so the manager can reload from the local copy. Every import writes what
+	# the game needs to find and load its project. The ownership record in it is rewritten
+	# only by an import with no errors (see _ownership_record).
+	if norm_build != norm_output:
 		var meta := {
 			"output_dir": output_dir,
 			"imported_at": Time.get_datetime_string_from_system(),
@@ -510,18 +516,19 @@ func _import_script_file(project: StoryFlowProject, build_dir: String, output_di
 ## syncs wrote under [param output_dir], so a later sync can tell its own files
 ## from anything else there.
 ##
-## Only a build that lists its contents and names its project is recorded, as this
-## import left it. [code]owned_files[/code] has an entry for each listed script
-## whose file the copy wrote or found up to date, and for each media copy written
-## or found there; never an image used in place, which is the user's own file, and
-## never an .import sidecar, which follows its file. An entry is
-## [code]{ kind, identity, source_path, file, content_hash, pending }[/code]: a
-## "script" by its id, at its path without .json, the key the runtime looks it up
-## by; a "media" copy by its media path, with the MD5 of that media. [code]file[/code]
-## is the path written. Any other build, from an older StoryFlow Editor or with a
-## contents list that can't be read, keeps the record the previous import left.
+## Only an import with no errors, of a build that lists its contents and names its
+## project, is recorded, as this import left it. [code]owned_files[/code] has an
+## entry for each listed script whose file the copy wrote or found up to date, and
+## for each media copy written or found there; never an image used in place, which
+## is the user's own file, and never an .import sidecar, which follows its file. An
+## entry is [code]{ kind, identity, source_path, file, content_hash, pending }[/code]:
+## a "script" by its id, at its path without .json, the key the runtime looks it up
+## by; a "media" copy by its media path, with the MD5 of that media.
+## [code]file[/code] is the path written. Any other import keeps the record the
+## previous one left: one with errors, and one of a build from an older StoryFlow
+## Editor or with a contents list that can't be read.
 func _ownership_record(build_dir: String, output_dir: String, build_contents: Dictionary) -> Dictionary:
-	if not build_contents["has_contents"] or not build_contents["error"].is_empty() \
+	if _error_count > 0 or not build_contents["has_contents"] or not build_contents["error"].is_empty() \
 			or build_contents["project_id"].is_empty():
 		var kept := {}
 		for key in RECORD_KEYS:
@@ -2126,6 +2133,24 @@ func _make_relative(absolute_path: String, base_dir: String) -> String:
 	if norm_path.begins_with(norm_base):
 		return norm_path.substr(norm_base.length())
 	return norm_path
+
+
+## True when [param relative] stays inside the folder it is relative to: not
+## rooted, with no drive or scheme in front, and never above the folder at any of
+## its ".." segments. A colon further in is part of a name, which some systems allow.
+static func _stays_inside(relative: String) -> bool:
+	if relative.begins_with("/") or relative.begins_with("\\") or relative.begins_with("res://") \
+			or relative.begins_with("user://") or (relative.length() > 1 and relative[1] == ":"):
+		return false
+	var depth := 0
+	for segment in relative.replace("\\", "/").split("/"):
+		if segment == "..":
+			depth -= 1
+			if depth < 0:
+				return false
+		elif segment != "." and not segment.is_empty():
+			depth += 1
+	return true
 
 
 ## Strip .json extension from a script path.

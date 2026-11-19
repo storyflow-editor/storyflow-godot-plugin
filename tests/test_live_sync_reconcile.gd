@@ -4,9 +4,10 @@ extends SceneTree
 ##
 ## A launched game reloads the output folder, so a script an earlier sync left there must not come
 ## back at the next launch. The reload loads only the scripts project.json's contents list names,
-## else those the last sync recorded in the metadata, else every script file there as before. The
-## metadata is written only after an import with no errors, and a sync of a build that lists its
-## contents records what it wrote there, so a later sync can tell its own files from anything else.
+## else those the last sync recorded in the metadata, else every script file there as before. Every
+## import writes what the game needs to find and load its project, and a clean sync of a build that
+## lists its contents records what it wrote there, so a later sync can tell its own files from
+## anything else.
 ##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
@@ -14,14 +15,17 @@ extends SceneTree
 ##   L4 Scripts inline in project.json still load beside either list.
 ##   L5 A listed script missing at launch is reported and counted, never replaced by a sweep.
 ##   L6 A contents list that can't be read falls back to the metadata's list.
-##   M1 The metadata is not written after an import with errors.
+##   L7 A listed path that is absolute or climbs out of the folder is reported and never loaded.
+##   M1 An import with errors still writes what the game needs, an image newly used in place
+##      included, and keeps the record the last clean sync wrote.
 ##   M2 A clean sync of a build with contents records what it wrote: the record keys, each listed
 ##      script and each media copy, no sidecar and no .import file.
 ##   M3 An image used in place is never recorded.
 ##   M4 An older StoryFlow Editor's build, one whose contents can't be read and one with no project
 ##      id keep the previous record, and the import goes on.
 ##   M5 Reading a contents list never fails, whatever its shape.
-##   M6 The dock writes the metadata only after a sync with no errors, and keeps the record.
+##   M6 The dock's save after a sync, with errors or not, keeps the record.
+##   M7 A first sync with one error still leaves metadata the manager loads the project by.
 ##
 ## Run from the repository root (import first to build the class cache):
 ##   godot --headless --import
@@ -30,9 +34,10 @@ extends SceneTree
 
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const DockScript := preload("res://addons/storyflow/editor/storyflow_editor_dock.gd")
+const ManagerScript := preload("res://addons/storyflow/core/storyflow_manager.gd")
 
 const META_NAME := "storyflow_import_meta.json"
-const SETTINGS_PATH := "res://addons/storyflow/.storyflow_settings.cfg"
+const SETTINGS_PATH := DockScript.SETTINGS_PATH
 const RECORD_KEYS := ["record_version", "project_id", "last_reconciled_export", "owned_files",
 	"script_aliases", "character_aliases"]
 const PROJECT_ID := "5d0f8a52-3c1e-4b7a-9f26-0c4d8e1b7a93"
@@ -62,12 +67,14 @@ func _initialize() -> void:
 	_test_inline_scripts_still_load()
 	_test_listed_script_missing_at_launch_is_reported()
 	_test_unreadable_contents_falls_back_to_the_meta_list()
-	_test_meta_is_not_written_after_an_import_with_errors()
+	_test_listed_paths_outside_the_folder_are_never_loaded()
+	_test_import_with_errors_writes_what_the_game_needs()
 	_test_clean_sync_records_what_it_wrote()
 	_test_image_used_in_place_is_never_recorded()
 	_test_other_builds_keep_the_previous_record()
 	_test_reading_contents_never_fails()
-	_test_dock_writes_the_meta_only_after_a_clean_sync()
+	_test_dock_save_keeps_the_record()
+	_test_first_sync_with_an_error_still_loads()
 
 	_rm_rf(_temp_root)
 	_rm_rf(_inside_root)
@@ -198,35 +205,108 @@ func _test_unreadable_contents_falls_back_to_the_meta_list() -> void:
 	_check("L6 the launch reports no errors (got %d)" % reloader.get_error_count(), reloader.get_error_count() == 0)
 
 
+## L7: a list names paths inside the folder it sits in. One that is absolute or climbs out with ".."
+## is reported and skipped, whichever list names it, so a damaged list never loads a file from
+## elsewhere in the game.
+func _test_listed_paths_outside_the_folder_are_never_loaded() -> void:
+	var root := _temp("l7")
+	# A script beside the output folders, which a list could reach by climbing out
+	var outside := root.path_join("escape.json")
+	_write_text(outside, JSON.stringify(_script_json(OLD_ID)))
+
+	var build := root.path_join("build")
+	var out := root.path_join("out")
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_sync(build, out)
+	var project_file := out.path_join("project.json")
+	var project_json: Dictionary = JSON.parse_string(_read_text(project_file))
+	project_json["contents"]["scripts"].append_array([
+		{"path": "../escape.json", "id": OLD_ID},
+		{"path": "scripts/../../escape.json", "id": OLD_ID},
+		{"path": outside, "id": OLD_ID},
+	])
+	_write_text(project_file, JSON.stringify(project_json, "\t"))
+	var reloader := ImporterScript.new()
+	var project = reloader.load_project_local(out)
+	_check("L7 listed in project.json the launch loads only the script inside the folder (got %s)" % [_script_names(project)],
+		_script_names(project) == ["scripts/main"])
+	_check("L7 listed in project.json each path outside the folder is reported (got %d)" % reloader.get_error_count(),
+		reloader.get_error_count() == 3)
+
+	var old_build := root.path_join("old_build")
+	var old_out := root.path_join("old_out")
+	_export(old_build, {"scripts/main.json": ""}, [], false)
+	_sync(old_build, old_out)
+	var meta := _read_meta(old_out)
+	meta["script_paths"] = ["scripts/main", "../escape"]
+	_write_text(old_out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+	reloader = ImporterScript.new()
+	project = reloader.load_project_local(old_out)
+	_check("L7 listed in the metadata the launch loads only the script inside the folder (got %s)" % [_script_names(project)],
+		_script_names(project) == ["scripts/main"])
+	_check("L7 listed in the metadata the path outside the folder is reported (got %d)" % reloader.get_error_count(),
+		reloader.get_error_count() == 1)
+
+	# The rule itself: rooted, a drive or a scheme in front, or a ".." above the folder is outside.
+	# A colon inside a name is not a drive: StoryFlow Editor runs where names may hold one.
+	for inside in ["scripts/main.json", "main.json", "act1/../scripts/main.json", "./scripts/main.json",
+			"act 1:2.json", "act 1:/intro.json"]:
+		_check("L7 %s stays inside the folder" % inside, ImporterScript._stays_inside(inside))
+	for outside_path in ["../escape.json", "scripts/../../escape.json", "/escape.json", "\\escape.json",
+			"C:/escape.json", "C:\\escape.json", "C:escape.json", "res://escape.json", "user://escape.json"]:
+		_check("L7 %s is outside the folder" % outside_path, not ImporterScript._stays_inside(outside_path))
+
+
 # =============================================================================
 # The metadata and its record
 # =============================================================================
 
-## M1: an import with errors leaves the metadata of the last clean import as it was, or none.
-func _test_meta_is_not_written_after_an_import_with_errors() -> void:
+## M1: the game must always find its project, so an import with errors still writes the metadata's
+## runtime keys. Only the ownership record waits for a clean import: it stays as the last clean
+## sync wrote it.
+func _test_import_with_errors_writes_what_the_game_needs() -> void:
 	var build := _temp("m1/build")
 	var out := _temp("m1/out")
 	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
-	# A folder where the media copy goes, so it can't be written
-	DirAccess.make_dir_recursive_absolute(out.path_join("images/bg.png"))
-	var failing := ImporterScript.new()
-	var project = failing.import_project(build, out)
-	_check("M1 [setup] the import goes on with errors (got %d)" % failing.get_error_count(),
-		project != null and failing.get_error_count() > 0)
-	_check("M1 an import with errors writes no metadata", not FileAccess.file_exists(out.path_join(META_NAME)))
+	_sync(build, out)
+	var record := _record_of(_read_meta(out))
+	_check("M1 [setup] the clean sync wrote a record", record.size() == RECORD_KEYS.size())
 
-	var synced := _temp("m1/synced")
-	_sync(build, synced)
-	var published := _read_text(synced.path_join(META_NAME))
-	_check("M1 [setup] the clean sync wrote a record", _record_of(_read_meta(synced)).size() == RECORD_KEYS.size())
-	_export(build, {"scripts/main.json": MAIN_ID, "scripts/next.json": INTRO_ID}, ["images/bg.png", "images/other.png"])
-	DirAccess.make_dir_recursive_absolute(synced.path_join("images/other.png"))
-	var failing_again := ImporterScript.new()
-	failing_again.import_project(build, synced)
-	_check("M1 [setup] the next import has errors (got %d)" % failing_again.get_error_count(),
-		failing_again.get_error_count() > 0)
-	_check("M1 an import with errors leaves the previous metadata byte for byte",
-		_read_text(synced.path_join(META_NAME)) == published)
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/next.json": INTRO_ID}, ["images/bg.png", "art/other.png"])
+	# A folder where one media copy goes, so it can't be written
+	DirAccess.make_dir_recursive_absolute(out.path_join("images/other.png"))
+	var failing := ImporterScript.new()
+	failing.import_project(build, out)
+	_check("M1 [setup] the import has one error (got %d)" % failing.get_error_count(), failing.get_error_count() == 1)
+	var meta := _read_meta(out)
+	_check("M1 after an import with errors the metadata lists the scripts it loaded (got %s)" % [meta.get("script_paths")],
+		_sorted(meta.get("script_paths", [])) == ["scripts/main", "scripts/next"])
+	_check("M1 and still names the output folder", meta.get("output_dir") == out)
+	_check("M1 and its record stays byte for byte as the clean sync wrote it",
+		JSON.stringify(_record_of(meta)) == JSON.stringify(record))
+
+	# Inside the Godot project, where this import starts using an image in place and so removes the
+	# copy an earlier sync made: the metadata must say where the image is now.
+	var root := _inside("m1")
+	var in_build := root.path_join("sf/build")
+	var in_out := root.path_join("out")
+	_export(in_build, {"scripts/main.json": MAIN_ID}, ["images/hero.png", "art/other.png"])
+	var original := root.path_join("sf/content/images/hero.png")
+	DirAccess.make_dir_recursive_absolute(original.get_base_dir())
+	DirAccess.copy_absolute(in_build.path_join("images/hero.png"), original)
+	DirAccess.make_dir_recursive_absolute(in_out.path_join("images"))
+	DirAccess.copy_absolute(in_build.path_join("images/hero.png"), in_out.path_join("images/hero.png"))
+	_write_text(in_out.path_join(META_NAME), JSON.stringify({"output_dir": in_out, "script_paths": ["scripts/main"]}))
+	DirAccess.make_dir_recursive_absolute(in_out.path_join("images/other.png"))
+	var failing_in_place := ImporterScript.new()
+	failing_in_place.import_project(in_build, in_out)
+	_check("M1 [setup] the import inside the Godot project has one error (got %d)" % failing_in_place.get_error_count(),
+		failing_in_place.get_error_count() == 1)
+	_check("M1 [setup] the copy the earlier sync made is gone", not FileAccess.file_exists(in_out.path_join("images/hero.png")))
+	_check("M1 after an import with errors the metadata records the image now used in place",
+		_read_meta(in_out).get("in_place_images") == {"images/hero.png": original})
+	_check("M1 so the next launch finds the image",
+		_asset_of(ImporterScript.new().load_project_local(in_out), "scripts/main", "asset_image_1") is Texture2D)
 
 
 ## M2: what a clean sync of a build with contents records.
@@ -367,32 +447,21 @@ func _test_reading_contents_never_fails() -> void:
 			read["has_contents"] and read["error"] != "" and read["scripts"].is_empty() and read["media"].is_empty())
 
 
-## M6: the dock rewrites the metadata after a sync to add its own fields, keeping every other key.
-## The real dock is driven; leaving the tree saves its settings, so the saved file is put back.
-func _test_dock_writes_the_meta_only_after_a_clean_sync() -> void:
+## M6: after every sync the dock rewrites the metadata with its own fields and keeps every other key,
+## so the record survives it. The real dock is driven. Leaving the tree saves the dock's settings
+## file, so the developer's file is put back after, however the checks end: a script error stops
+## only the function it happens in, and the checks run in a function of their own.
+func _test_dock_save_keeps_the_record() -> void:
 	var build := _temp("m6/build")
 	var out := _temp("m6/out")
 	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
 	var project = _sync(build, out)
-	var record := _record_of(_read_meta(out))
-	_check("M6 [setup] the sync wrote a record", record.size() == RECORD_KEYS.size())
 
 	var had_settings := FileAccess.file_exists(SETTINGS_PATH)
 	var saved_settings := FileAccess.get_file_as_string(SETTINGS_PATH) if had_settings else ""
 	var dock = DockScript.new()
 	root.add_child(dock)
-	dock._output_path_edit.text = out
-
-	var before := _read_text(out.path_join(META_NAME))
-	dock._on_ws_sync_complete(project, 1)
-	_check("M6 after a sync with errors the dock leaves the metadata alone",
-		_read_text(out.path_join(META_NAME)) == before)
-
-	dock._on_ws_sync_complete(project, 0)
-	var meta := _read_meta(out)
-	_check("M6 after a clean sync the dock saves the metadata", meta.has("synced_at"))
-	_check("M6 and keeps the record as the sync wrote it", _record_of(meta) == record)
-
+	_check_the_dock_save(dock, project, out)
 	root.remove_child(dock)
 	dock.free()
 	if had_settings:
@@ -401,6 +470,46 @@ func _test_dock_writes_the_meta_only_after_a_clean_sync() -> void:
 		file.close()
 	else:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
+	_check("M6 the dock's settings file is as it was",
+		FileAccess.file_exists(SETTINGS_PATH) == had_settings
+			and (not had_settings or FileAccess.get_file_as_string(SETTINGS_PATH) == saved_settings))
+
+
+func _check_the_dock_save(dock, project, out: String) -> void:
+	var record := _record_of(_read_meta(out))
+	_check("M6 [setup] the sync wrote a record", record.size() == RECORD_KEYS.size())
+	dock._output_path_edit.text = out
+	for error_count in [1, 0]:
+		var label := "a sync with errors" if error_count > 0 else "a clean sync"
+		# Older fields, so the save shows
+		var meta := _read_meta(out)
+		meta["script_paths"] = []
+		meta.erase("synced_at")
+		_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+		dock._on_ws_sync_complete(project, error_count)
+		meta = _read_meta(out)
+		_check("M6 after %s the dock saves its fields" % label,
+			meta.has("synced_at") and meta.get("script_paths") == ["scripts/main"])
+		_check("M6 after %s the dock keeps the record as the sync wrote it" % label, _record_of(meta) == record)
+
+
+## M7: the manager finds the project by the metadata at launch, so a first sync into a fresh folder
+## with one error, a media copy that can't be written, must still leave metadata it loads from.
+func _test_first_sync_with_an_error_still_loads() -> void:
+	var build := _temp("m7/build")
+	var out := _temp("m7/out")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["art/bg.png"])
+	DirAccess.make_dir_recursive_absolute(out.path_join("images/bg.png"))
+	var failing := ImporterScript.new()
+	failing.import_project(build, out)
+	_check("M7 [setup] the first sync has one error (got %d)" % failing.get_error_count(), failing.get_error_count() == 1)
+	_check("M7 it records nothing yet", _record_of(_read_meta(out)).is_empty())
+
+	var manager = ManagerScript.new()
+	manager._auto_load_project(out.path_join(META_NAME))
+	_check("M7 the manager loads the project by the metadata the sync left (got %s)" % [_script_names(manager.get_project())],
+		_script_names(manager.get_project()) == ["scripts/main"])
+	manager.free()
 
 
 # =============================================================================
@@ -512,6 +621,13 @@ static func _script_names(project) -> Array:
 	if project == null:
 		return []
 	return _sorted(project.scripts.keys())
+
+
+## What [param asset_id] resolved to in the script at [param script_path], or null.
+static func _asset_of(project, script_path: String, asset_id: String):
+	if project == null or not project.scripts.has(script_path):
+		return null
+	return project.scripts[script_path].resolved_assets.get(asset_id)
 
 
 static func _sorted(values) -> Array:
