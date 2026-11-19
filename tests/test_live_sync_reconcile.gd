@@ -108,6 +108,8 @@ extends SceneTree
 ##   M5 Reading a contents list never fails, whatever its shape.
 ##   M6 The dock's save after a sync, with errors or not, keeps the record.
 ##   M7 A first sync with one error still leaves metadata the manager loads the project by.
+##   M8 An import without the cleanup, as the .storyflow import plugin's, keeps the aliases and the
+##      characters of the same project and the files Clean Up Leftovers leaves alone.
 ##
 ## A launched game reads the aliases the last sync recorded, so what still names the path a script or
 ## character had before it moved in StoryFlow Editor finds it, with one warning a run naming both
@@ -267,6 +269,7 @@ func _initialize() -> void:
 	_test_reading_contents_never_fails()
 	_test_dock_save_keeps_the_record()
 	_test_first_sync_with_an_error_still_loads()
+	_test_an_import_without_the_cleanup_keeps_what_only_it_records()
 
 	_test_deleted_files_go_to_the_trash()
 	_test_a_refused_trash_keeps_the_file()
@@ -1649,6 +1652,63 @@ func _test_first_sync_with_an_error_still_loads() -> void:
 	_check("M7 the manager loads the project by the metadata the sync left (got %s)" % [_script_names(manager.get_project())],
 		_script_names(manager.get_project()) == ["scripts/main"])
 	manager.free()
+
+
+## M8: the cleanup records the aliases, the characters and the files Clean Up Leftovers leaves alone.
+## An import that runs without it, as the .storyflow import plugin's does, rewrites the record from
+## what it wrote, so it carries those forward: the aliases and the characters of the same project,
+## and the files left alone of any. A later sync then still aliases a character that moves again.
+func _test_an_import_without_the_cleanup_keeps_what_only_it_records() -> void:
+	var build := _temp("m8/build")
+	var out := _temp("m8/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "scripts/intro.json": [INTRO_ID, _line("intro")]},
+		{HERO: [OLD_HERO, 7]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")]},
+		{HERO: [NEW_HERO, 7]})
+	_reconciled_sync(build, out)
+	var stray := out.path_join("scripts/stray.json")
+	_write_text(stray, JSON.stringify(_script_json("")))
+	ReconcileScript.leave_leftovers_alone([{"kind": SCRIPT, "file": stray}], out)
+	var before := _read_meta(out)
+	_check("M8 [setup] the cleanup recorded the aliases, the hero and the file left alone",
+		before.get("script_aliases") == {"scripts/intro": "act1/intro"} and before.get("character_aliases") == {OLD_HERO: NEW_HERO}
+		and _find_entry(before.get("owned_files", []), HERO) != null and before.get("ignored_leftovers") == [stray])
+
+	# The same build imported again, with no cleanup after it
+	_sync(build, out)
+	var meta := _read_meta(out)
+	_check("M8 an import without the cleanup keeps the script aliases (got %s)" % [meta.get("script_aliases")],
+		meta.get("script_aliases") == {"scripts/intro": "act1/intro"})
+	_check("M8 and the character aliases (got %s)" % [meta.get("character_aliases")], meta.get("character_aliases") == {OLD_HERO: NEW_HERO})
+	_check("M8 and the character entries (got %s)" % [_find_entry(meta.get("owned_files", []), HERO)],
+		_find_entry(meta.get("owned_files", []), HERO) == _find_entry(before.get("owned_files", []), HERO))
+	_check("M8 and the files left alone (got %s)" % [meta.get("ignored_leftovers")], meta.get("ignored_leftovers") == [stray])
+	var owned: Array = meta.get("owned_files", [])
+	_check("M8 and still records each script it wrote, at its file (got %s)" % [_identities(owned)],
+		_find_entry(owned, MAIN_ID) != null and _find_entry(owned, MAIN_ID)["file"] == out.path_join("scripts/main.json")
+		and _find_entry(owned, INTRO_ID) != null and _find_entry(owned, INTRO_ID)["file"] == out.path_join("act1/intro.json"))
+
+	# The hero moves again: the next sync aliases both old keys to where it is now
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")]},
+		{HERO: ["characters\\cast\\hero.sfc", 7]})
+	_reconciled_sync(build, out)
+	_check("M8 a later sync still aliases the moved character (got %s)" % [_read_meta(out).get("character_aliases")],
+		_read_meta(out).get("character_aliases") == {OLD_HERO: "characters\\cast\\hero.sfc", NEW_HERO: "characters\\cast\\hero.sfc"})
+
+	# Another project's build imported without the cleanup takes nothing of this project's but the files
+	# left alone
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")]})
+	var other_project := build.path_join("project.json")
+	var project_json: Dictionary = JSON.parse_string(_read_text(other_project))
+	project_json["projectId"] = OTHER_PROJECT_ID
+	_write_text(other_project, JSON.stringify(project_json, "\t"))
+	_sync(build, out)
+	meta = _read_meta(out)
+	_check("M8 another project's import takes none of this project's aliases (got %s and %s)" % [meta.get("script_aliases"), meta.get("character_aliases")],
+		meta.get("script_aliases") == {} and meta.get("character_aliases") == {})
+	_check("M8 nor its characters", _find_entry(meta.get("owned_files", []), HERO) == null)
+	_check("M8 and keeps the files left alone (got %s)" % [meta.get("ignored_leftovers")], meta.get("ignored_leftovers") == [stray])
 
 
 # =============================================================================

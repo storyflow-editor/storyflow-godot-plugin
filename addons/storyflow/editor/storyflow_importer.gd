@@ -24,8 +24,8 @@ const IMPORT_META_TEMP_SUFFIX := ".tmp"
 const RECORD_VERSION := 1
 
 ## Keys of the ownership record in the metadata, see [method _ownership_record]. The editor's cleanup
-## alone writes ignored_leftovers, the files its Clean Up Leftovers leaves alone; an import that keeps
-## the record keeps that list too.
+## alone writes ignored_leftovers, the files its Clean Up Leftovers leaves alone; every import keeps
+## that list as it was.
 const RECORD_KEYS: Array[String] = ["record_version", "project_id", "last_reconciled_export",
 	"owned_files", "script_aliases", "character_aliases", "ignored_leftovers"]
 
@@ -579,6 +579,12 @@ func _import_script_file(project: StoryFlowProject, build_dir: String, output_di
 ## [code]file[/code] is the path written. Any other import keeps the record the
 ## previous one left: one with errors, and one of a build from an older StoryFlow
 ## Editor or with a contents list that can't be read.
+##
+## What only the editor's cleanup records is carried forward, so an import that runs
+## without it, as the .storyflow import plugin's does, never drops it: the aliases
+## and the character entries (a character is data inside characters.json, with no
+## file of its own) of the same project, and the files Clean Up Leftovers leaves
+## alone, whatever the project.
 func _ownership_record(build_dir: String, output_dir: String, build_contents: Dictionary) -> Dictionary:
 	if _error_count > 0 or not build_contents["has_contents"] or not build_contents["error"].is_empty() \
 			or build_contents["project_id"].is_empty():
@@ -588,6 +594,8 @@ func _ownership_record(build_dir: String, output_dir: String, build_contents: Di
 				kept[key] = _previous_meta[key]
 		return kept
 
+	var previous_project = _previous_meta.get("project_id")
+	var same_project: bool = previous_project is String and previous_project.nocasecmp_to(build_contents["project_id"]) == 0
 	var owned: Array = []
 	for listed_script in build_contents["scripts"]:
 		var file: String = _written_files.get(output_dir.path_join(listed_script["path"]).simplify_path(), "")
@@ -600,6 +608,11 @@ func _ownership_record(build_dir: String, output_dir: String, build_contents: Di
 				"content_hash": "",
 				"pending": false,
 			})
+	var previous_owned = _previous_meta.get("owned_files")
+	if same_project and previous_owned is Array:
+		for entry in previous_owned:
+			if entry is Dictionary and entry.get("kind") == "character":
+				owned.append(entry.duplicate())
 	var media_paths := _media_copies.keys()
 	media_paths.sort()
 	for media_path in media_paths:
@@ -615,14 +628,17 @@ func _ownership_record(build_dir: String, output_dir: String, build_contents: Di
 			"content_hash": FileAccess.get_md5(source if FileAccess.file_exists(source) else file),
 			"pending": false,
 		})
-	return {
+	var record := {
 		"record_version": RECORD_VERSION,
 		"project_id": build_contents["project_id"],
 		"last_reconciled_export": build_contents["modified"],
 		"owned_files": owned,
-		"script_aliases": {},
-		"character_aliases": {},
+		"script_aliases": _aliases_in(_previous_meta.get("script_aliases")) if same_project else {},
+		"character_aliases": _aliases_in(_previous_meta.get("character_aliases")) if same_project else {},
 	}
+	if _previous_meta.has("ignored_leftovers"):
+		record["ignored_leftovers"] = _previous_meta["ignored_leftovers"]
+	return record
 
 
 ## Load a project from a local directory inside the Godot project (e.g. res://storyflow/).
