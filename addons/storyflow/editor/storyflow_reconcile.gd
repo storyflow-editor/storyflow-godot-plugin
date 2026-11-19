@@ -474,14 +474,15 @@ static func _read_text(path: String) -> Variant:
 
 
 ## True when [param entry]'s file is where a sync writes a file of its kind: a script's is a .json in
-## [param output_dir] whose name is no sidecar's, compared as the importer's sweep compares it, and a
-## media copy's sits in the output folder's images, audio or media folder. Nothing else a record
-## names is ever removed.
+## [param output_dir] that is no sidecar at its root, told as the importer's sweep tells one
+## (StoryFlowImporter.is_sidecar), and a media copy's sits in the output folder's images, audio or
+## media folder. Nothing else a record names is ever removed.
 static func _is_where_syncs_write(entry: Dictionary, output_dir: String) -> bool:
 	var file: String = entry["file"]
 	if entry["kind"] == KIND_SCRIPT:
+		var at_root := _canonical(file.get_base_dir()) == _canonical(output_dir)
 		return _is_inside(file, output_dir) and file.get_extension().to_lower() == "json" \
-			and not (file.get_file() in ImporterScript.SIDECAR_FILENAMES)
+			and not (at_root and ImporterScript.is_sidecar(file.get_file()))
 	if entry["kind"] == KIND_MEDIA:
 		var folder := _canonical(file.get_base_dir())
 		return MEDIA_FOLDERS.any(func(kind_folder): return folder == _canonical(output_dir.path_join(kind_folder)))
@@ -573,8 +574,8 @@ static func leftovers_note(count: int) -> String:
 
 
 ## What syncs from before the ownership record left in [param output_dir], which no sync can
-## attribute: every StoryFlow script file anywhere in it ([method _script_in]) whose name is no
-## sidecar's and that the contents list of the build the last sync published does not name, then,
+## attribute: every StoryFlow script file anywhere in it ([method _script_in]) that is no sidecar at
+## its root and that the contents list of the build the last sync published does not name, then,
 ## when the output folder is a dedicated one, every file in its images, audio and media folders that
 ## no current media path flattens to. Neither is a file the record holds or leaves alone or an image
 ## used in place, and none is ever where a sync never writes a file of its kind.

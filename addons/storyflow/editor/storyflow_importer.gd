@@ -29,9 +29,10 @@ const RECORD_VERSION := 1
 const RECORD_KEYS: Array[String] = ["record_version", "project_id", "last_reconciled_export",
 	"owned_files", "script_aliases", "character_aliases", "ignored_leftovers"]
 
-## The files the export and the import write beside the scripts, by name: the sweep of a folder never
-## loads one as a script. The editor's cleanup compares names with this list the same way, so the two
-## never disagree on what a script's file is.
+## The files the export and the import write beside the scripts, by name, at the root of the build
+## and of the output folder ([method is_sidecar]): the sweep of a folder never loads one there as a
+## script. The editor's cleanup tells a sidecar the same way, so the two never disagree on what a
+## script's file is.
 const SIDECAR_FILENAMES: Array[String] = ["project.json", "project.storyflow", "global-variables.json",
 	"characters.json", "data-assets.json", "character-index.json", "localization.json", IMPORT_META_FILENAME]
 
@@ -356,15 +357,15 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 
 	if listed_in.is_empty():
 		for script_file in _find_json_files_recursive(build_dir):
-			var filename := script_file.get_file()
+			var relative := _make_relative(script_file, build_dir)
 			# Skip non-script files. EVERY sidecar the export writes must be in
 			# SIDECAR_FILENAMES: a reload with no list of its scripts re-runs this sweep on
 			# every launch, so an unlisted sidecar is imported as a phantom script named
-			# after its filename, silently, in shipped games.
-			if filename in SIDECAR_FILENAMES:
+			# after its filename, silently, in shipped games. Only at the root, where they
+			# are written: act1/characters.json is a script, as the contents list says.
+			if is_sidecar(relative):
 				continue
 
-			var relative := _make_relative(script_file, build_dir)
 			var script_path := _normalize_script_path(relative)
 
 			# Skip if already imported from inline
@@ -440,6 +441,13 @@ static func is_editor_project_file(source_file: String) -> bool:
 	var dir := source_file.get_base_dir()
 	return not _find_entry(dir, "content").is_empty() \
 		and not FileAccess.file_exists(dir.path_join("project.json"))
+
+
+## True when [param relative], a file's path in a build or output folder, is a sidecar: one of
+## [constant SIDECAR_FILENAMES], compared exactly, at the folder's root. A file of the same name in a
+## folder below, such as act1/characters.json, is a script.
+static func is_sidecar(relative: String) -> bool:
+	return not relative.replace("\\", "/").contains("/") and relative in SIDECAR_FILENAMES
 
 
 ## What a build's parsed project file says about the build, read without ever

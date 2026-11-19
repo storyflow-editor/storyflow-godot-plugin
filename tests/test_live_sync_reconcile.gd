@@ -48,6 +48,8 @@ extends SceneTree
 ##       or folder that can't be read keeps every media file the sync would remove.
 ##   R19 A recorded file goes only where a sync writes a file of its kind; anything else a record
 ##       names is listed and never touched.
+##   R20 A script named like a sidecar in a folder below the root is a script: synced, recorded,
+##       loaded at launch and removed once deleted. Sidecars are only at the root.
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
@@ -275,6 +277,7 @@ func _initialize() -> void:
 	_test_live_sync_shows_its_report()
 	_test_unreadable_files_keep_media()
 	_test_only_files_where_syncs_write_them_go()
+	_test_scripts_named_like_sidecars_are_scripts()
 
 	_test_leftovers_are_found()
 	_test_what_is_never_a_leftover()
@@ -2281,8 +2284,8 @@ func _check_unreadable_files(real_read: Callable) -> void:
 
 
 ## R19: a recorded file goes only where a sync writes a file of its kind: a script's is a .json in
-## the output folder whose name is no sidecar's, a media copy's sits in the output's images, audio or
-## media folder. Anything else a damaged or hand-merged record names is never touched: the report
+## the output folder that is no sidecar at its root, a media copy's sits in the output's images, audio
+## or media folder. Anything else a damaged or hand-merged record names is never touched: the report
 ## lists it and the record lets it go.
 func _test_only_files_where_syncs_write_them_go() -> void:
 	var build := _temp("r19/build")
@@ -2314,18 +2317,52 @@ func _test_only_files_where_syncs_write_them_go() -> void:
 		not _lists(owned, OLD_ID) and not _lists(owned, ID_B) and not _lists(owned, "levels/level.tscn"))
 
 	# With the output set to res:// itself, where a whole sync would write into this repository, the
-	# rule is checked on its own: project.godot and project.json are never a script's file.
+	# rule is checked on its own: project.godot and the sidecars at the root are never a script's file,
+	# while a script named like a sidecar in a folder below is one.
 	for row in [[SCRIPT, "res://scripts/x.json", true], [SCRIPT, "res://act1/x.json", true],
 			[SCRIPT, "res://project.godot", false], [SCRIPT, "res://project.json", false],
 			[SCRIPT, "res://storyflow_import_meta.json", false], [SCRIPT, "res://characters.json", false],
 			[SCRIPT, "res://character-index.json", false], [SCRIPT, "res://data-assets.json", false],
-			[SCRIPT, "res://act1/characters.json", false], [SCRIPT, "res://scripts/x.png", false],
+			[SCRIPT, "res://act1/characters.json", true], [SCRIPT, "res://act1/project.json", true],
+			[SCRIPT, "res://scripts/x.png", false],
 			[MEDIA, "res://images/a.png", true], [MEDIA, "res://audio/a.mp3", true], [MEDIA, "res://media/a.bin", true],
 			[MEDIA, "res://a.png", false], [MEDIA, "res://images/more/a.png", false], [MEDIA, "res://project.godot", false],
 			[CHARACTER, "res://images/a.png", false]]:
 		var entry := {"kind": row[0], "file": row[1]}
 		_check("R19 with the output set to res://, a %s at %s is%s where syncs write one" % [row[0], row[1], "" if row[2] else " not"],
 			ReconcileScript._is_where_syncs_write(entry, "res://") == row[2])
+
+
+## R20: StoryFlow Editor names a script after its file, so a script can share a sidecar's name in a
+## folder below the build's root, such as act1/characters.json. It is a script like any other: the
+## sync loads it, the build reads as complete, the record holds it, the launch loads it as the sync
+## did, and once deleted in StoryFlow Editor its file goes. The sidecars at the root are no scripts.
+func _test_scripts_named_like_sidecars_are_scripts() -> void:
+	var build := _temp("r20/build")
+	var out := _temp("r20/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "act1/characters.json": ID_A, "act1/data-assets.json": ID_B})
+	var importer := ImporterScript.new()
+	var project = importer.import_project(build, out)
+	_check("R20 the sync loads the scripts named like sidecars, and no sidecar (got %s)" % [_script_names(project)],
+		_script_names(project) == ["act1/characters", "act1/data-assets", "scripts/main"])
+	var report: Dictionary = ReconcileScript.new().after_import(importer, project, build, out) if project != null else {}
+	_check("R20 so the build is complete and the sync reconciles (got %s)" % report.get("not_reconciled"),
+		report.get("not_reconciled") == "")
+	var owned := _owned_files(out)
+	_check("R20 the record holds each at its file (got %s)" % [owned],
+		_find_entry(owned, ID_A) != null and _find_entry(owned, ID_A)["file"] == out.path_join("act1/characters.json")
+		and _find_entry(owned, ID_B) != null and _find_entry(owned, ID_B)["file"] == out.path_join("act1/data-assets.json"))
+	var launched = ImporterScript.new().load_project_local(out)
+	_check("R20 the launch loads the scripts the sync loaded (got %s)" % [_script_names(launched)],
+		_script_names(launched) == _script_names(project))
+
+	_export(build, {"scripts/main.json": MAIN_ID, "act1/data-assets.json": ID_B})
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R20 once deleted in StoryFlow Editor, act1/characters.json goes to the trash (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("act1/characters.json"))])
+	_check("R20 the sidecars at the output's root stay",
+		FileAccess.file_exists(out.path_join("characters.json")) and FileAccess.file_exists(out.path_join("data-assets.json")))
 
 
 # =============================================================================
@@ -2357,8 +2394,8 @@ func _test_leftovers_are_found() -> void:
 ## C2: a leftover is a file of a shape syncs write that no sync accounts for, a script one only when
 ## it is a StoryFlow script. Nothing else ever is, and nothing in a folder below the output folder
 ## that is another sync's output folder or a build folder (StoryFlow Editor's project is C11's), nor
-## anything outside it. Sidecar names are compared as the importer's sweep compares them: the leftover
-## scripts are exactly what the sweep would load.
+## anything outside it. Sidecar names are compared as the importer's sweep compares them, at the root
+## alone: the leftover scripts are exactly what the sweep would load.
 func _test_what_is_never_a_leftover() -> void:
 	var build := _temp("c2/build")
 	var out := _temp("c2/out")
@@ -2366,8 +2403,8 @@ func _test_what_is_never_a_leftover() -> void:
 	_reconciled_sync(build, out)
 	# Each .json holds a real script, so only its own rule keeps it out
 	for relative in [
-		# Sidecars at the root and named like one deeper down
-		"global-variables.json", "character-index.json", "localization.json", "act1/characters.json", "act1/data-assets.json",
+		# Sidecars at the root
+		"global-variables.json", "character-index.json", "localization.json",
 		# Godot's own files beside a copy, and hidden ones
 		"images/bg.png.import", "images/bg.png.uid", ".hidden/old.json", "images/.old.png",
 		# Not where a sync writes a file of its kind
@@ -2381,6 +2418,16 @@ func _test_what_is_never_a_leftover() -> void:
 	var found := ReconcileScript.find_leftovers(out)
 	_check("C2 nothing a sync accounts for, and nothing of another shape or place, is a leftover (got %s)" % [_files_of(found)],
 		found.is_empty())
+	# A script named like a sidecar in a folder below the root is a script, a leftover when nothing
+	# accounts for it
+	var named_like := [out.path_join("act1/characters.json"), out.path_join("act1/data-assets.json")]
+	for file in named_like:
+		_write_text(file, JSON.stringify(_script_json("")))
+	found = ReconcileScript.find_leftovers(out)
+	_check("C2 a script named like a sidecar below the root is a leftover (got %s)" % [_files_of(found)], _files_of(found) == named_like)
+	for file in named_like:
+		DirAccess.remove_absolute(file)
+	DirAccess.remove_absolute(out.path_join("act1"))
 	# A copy a current media path flattens to that the record doesn't hold, as after an import with
 	# errors that copied it, is no leftover either
 	var meta := _read_meta(out)
@@ -2402,21 +2449,23 @@ func _test_what_is_never_a_leftover() -> void:
 		_files_of(found) == [real])
 
 	# The same files in a folder the importer sweeps, with no list of its scripts, and in an output
-	# folder whose contents list names none of them
+	# folder whose contents list names none of them: each sidecar name at the root, and below it as
+	# written and in other letter case
 	var swept := _temp("c2/swept")
 	var listed := _temp("c2/listed")
 	var names := ["characters.json", "data-assets.json", "character-index.json", "localization.json", "global-variables.json"]
 	for folder in [swept, listed]:
 		for i in names.size():
 			var cased: String = names[i].substr(0, 1).to_upper() + names[i].substr(1)
+			_write_text(folder.path_join(names[i]), JSON.stringify(_script_json("")))
 			_write_text(folder.path_join("exact%d/%s" % [i, names[i]]), JSON.stringify(_script_json("")))
 			_write_text(folder.path_join("cased%d/%s" % [i, cased]), JSON.stringify(_script_json("")))
 	_write_text(swept.path_join("project.json"), JSON.stringify({"metadata": {"title": "Swept"}}))
 	_write_text(listed.path_join("project.json"), JSON.stringify({"projectId": PROJECT_ID, "contents": {"scripts": [], "media": []}}))
 	_write_text(listed.path_join(META_NAME), JSON.stringify({"script_paths": []}))
 	var loaded := _script_names(ImporterScript.new().load_project_local(swept))
-	_check("C2 [setup] the sweep loads a sidecar's name in other letter case as a script, never the name itself (got %s)" % [loaded],
-		loaded.size() == names.size() and loaded.all(func(script_path): return script_path.begins_with("cased")))
+	_check("C2 [setup] the sweep loads every script below the root, a sidecar's name or not, and no sidecar at the root (got %s)" % [loaded],
+		loaded.size() == 2 * names.size() and loaded.all(func(script_path): return script_path.contains("/")))
 	var leftover_scripts := _sorted(ReconcileScript.find_leftovers(listed).map(func(leftover): return leftover["path"].trim_suffix(".json")))
 	_check("C2 the leftover scripts are exactly what the importer's sweep loads (got %s)" % [leftover_scripts],
 		leftover_scripts == loaded)
