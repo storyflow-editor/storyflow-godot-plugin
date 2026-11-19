@@ -21,7 +21,7 @@ extends SceneTree
 ## The cleanup (StoryFlowReconcile) runs after each import from the dock and Live Sync. The trash
 ## is stood in for in every test, so no file ever reaches the system's trash:
 ##   R1  Files of items deleted in StoryFlow Editor go to the trash with their .import, and leave
-##       the record.
+##       the record. A medium goes because nothing in StoryFlow Editor uses it any more.
 ##   R2  A file the trash refuses is kept, listed and recorded pending, and goes at a later sync.
 ##   R3  A copy another current media path still flattens to is never removed, nor is a renamed
 ##       medium's copy that the new path flattens to as well.
@@ -41,7 +41,8 @@ extends SceneTree
 ##   R12 A skipped build, and one that lacks a listed script, keep the previous record exactly.
 ##   R13 A moved script's old file goes and its alias is recorded; a moved character is aliased.
 ##   R14 A build of another project switches the folder: its own items recorded, nothing removed.
-##   R15 Media are held in a data-only sync: neither removed nor recorded as gone.
+##   R15 Media are held in a data-only sync: neither removed nor recorded as gone, and the report
+##       says why.
 ##   R16 A deleted script's path taken by a new one: the file is the new script's, nothing goes.
 ##   R17 A Live Sync shows its report in the dock.
 ##   R18 What names a copy is read through a seam: project.godot naming a copy keeps it, and a file
@@ -54,6 +55,7 @@ extends SceneTree
 ##       it imports, reconciles nothing, keeps the record and names the missing file.
 ##   R22 A build whose skippedSources lists files StoryFlow Editor could not read reconciles nothing,
 ##       naming the first and how many more; an empty list skips nothing.
+##   R23 A full sync whose build lacks a media file it lists holds media and names the file.
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
@@ -284,6 +286,7 @@ func _initialize() -> void:
 	_test_scripts_named_like_sidecars_are_scripts()
 	_test_a_torn_build_reconciles_nothing()
 	_test_skipped_sources_reconcile_nothing()
+	_test_a_missing_media_file_is_named()
 
 	_test_leftovers_are_found()
 	_test_what_is_never_a_leftover()
@@ -1645,7 +1648,9 @@ func _test_first_sync_with_an_error_still_loads() -> void:
 # =============================================================================
 
 ## R1: StoryFlow Editor deleted a script and an image. Their files go to the trash, the image's
-## .import with it, and leave the record; what the build still has stays.
+## .import with it, and leave the record; what the build still has stays. The image's line says
+## nothing in StoryFlow Editor uses it any more, never that it was deleted: a medium leaves the build
+## when nothing uses it, though its file may still be in the project.
 func _test_deleted_files_go_to_the_trash() -> void:
 	var build := _temp("r1/build")
 	var out := _temp("r1/out")
@@ -1665,11 +1670,14 @@ func _test_deleted_files_go_to_the_trash() -> void:
 		FileAccess.file_exists(out.path_join("scripts/main.json")) and FileAccess.file_exists(out.path_join("images/bg.png")))
 	var removed: Array = report.get("removed", [])
 	_check("R1 the report lists both removals with why (got %s)" % [removed], removed.size() == 2
-		and removed.any(func(line): return line.contains(gone[0]) and line.contains("deleted in StoryFlow Editor"))
-		and removed.any(func(line): return line.contains(gone[1]) and line.contains("deleted in StoryFlow Editor")))
+		and removed.has("Moved %s to the trash: scripts/old was deleted in StoryFlow Editor." % gone[0])
+		and removed.has("Moved %s to the trash: nothing in StoryFlow Editor uses images/old.png any more." % gone[1]))
+	_check("R1 the image's line never says it was deleted (got %s)" % [removed],
+		not removed.any(func(line): return line.contains(gone[1]) and line.contains("deleted")))
 	_check("R1 nothing else is reported (got %s)" % [report],
 		report.get("kept") == [] and report.get("released") == [] and report.get("moved") == []
-		and report.get("aliased") == [] and report.get("not_reconciled") == "" and report.get("leftovers") == 0)
+		and report.get("aliased") == [] and report.get("not_reconciled") == "" and report.get("media_held") == ""
+		and report.get("leftovers") == 0)
 	var owned := _owned_files(out)
 	_check("R1 the record lists what the build still has, at its files (got %s)" % [owned],
 		_identities(owned) == [MAIN_ID, "images/bg.png"]
@@ -2167,7 +2175,8 @@ func _test_another_project_switches_the_folder() -> void:
 
 
 ## R15: a data-only sync exports no media, so media are held: a medium gone from its list is neither
-## removed nor recorded as gone, and one still listed stays. Scripts still reconcile.
+## removed nor recorded as gone, and one still listed stays. Scripts still reconcile. The report says
+## media were neither moved nor removed, and why.
 func _test_data_only_sync_holds_media() -> void:
 	var build := _temp("r15/build")
 	var out := _temp("r15/out")
@@ -2178,7 +2187,9 @@ func _test_data_only_sync_holds_media() -> void:
 	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"], true, {"dataOnly": true})
 	_rm_rf(build.path_join("images"))
 	_trashed.clear()
-	_reconciled_sync(build, out)
+	var report := _reconciled_sync(build, out)
+	_check("R15 the report says media were held and why (got %s)" % report.get("media_held"),
+		report.get("media_held") == "Media were neither moved nor removed: the build was exported with Data Only (Skip Assets), so it holds no media.")
 	_check("R15 the deleted script goes and no medium does (got %s)" % [_trashed],
 		_trashed == [_global(out.path_join("scripts/old.json"))])
 	_check("R15 both copies stay",
@@ -2440,6 +2451,37 @@ func _test_skipped_sources_reconcile_nothing() -> void:
 	var report := _reconciled_sync(build, out)
 	_check("R22 an empty list skips nothing: the sync reconciles (got %s)" % [_trashed],
 		report.get("not_reconciled") == "" and _trashed == [_global(out.path_join("scripts/old.json"))])
+
+
+## R23: a full sync whose build lists a media file it doesn't hold holds media: none is moved or
+## removed. StoryFlow Editor lists a medium whose file is missing from its project, so one broken
+## reference holds every media cleanup, and the report names the missing file and how many more and
+## says to fix it. Scripts still reconcile. The dock shows the sentence.
+func _test_a_missing_media_file_is_named() -> void:
+	var build := _temp("r23/build")
+	var out := _temp("r23/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/bg.png", "images/gone.png"])
+	_reconciled_sync(build, out)
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png", "images/missing.png"])
+	DirAccess.remove_absolute(build.path_join("images/missing.png"))
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R23 the deleted script goes and no medium does (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/old.json"))] and FileAccess.file_exists(out.path_join("images/gone.png")))
+	_check("R23 the report names the missing file (got %s)" % report.get("media_held"),
+		report.get("media_held") == "Media were neither moved nor removed: images/missing.png is listed in the build but isn't in it, as happens when its file is missing from the StoryFlow Editor project. Fix that reference in StoryFlow Editor, then sync again.")
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png", "images/missing.png", "images/lost.png", "art/lost.png"])
+	for path in ["images/missing.png", "images/lost.png", "art/lost.png"]:
+		DirAccess.remove_absolute(build.path_join(path))
+	report = _reconciled_sync(build, out)
+	_check("R23 more than one missing: the first named and how many more (got %s)" % report.get("media_held"),
+		report.get("media_held") == "Media were neither moved nor removed: images/missing.png and 2 more media files are listed in the build but aren't in it, as happens when their files are missing from the StoryFlow Editor project. Fix those references in StoryFlow Editor, then sync again.")
+	_with_dock(func(dock):
+		dock._show_report(report)
+		_check("R23 the dock shows it (got %s)" % dock._report_label.text,
+			not str(report.get("media_held", "")).is_empty() and dock._report_label.text.contains(str(report.get("media_held")))))
 
 
 # =============================================================================
@@ -3937,14 +3979,14 @@ static func _pending_at(entries: Array, file: String) -> bool:
 
 
 ## True when the report holds every key and says nothing: nothing moved, removed, kept, released or
-## aliased, nothing unreconciled and no leftovers.
+## aliased, nothing unreconciled, no media held and no leftovers.
 static func _says_nothing(report: Dictionary) -> bool:
-	if not report.has_all(["moved", "removed", "kept", "released", "aliased", "not_reconciled", "leftovers"]):
+	if not report.has_all(["moved", "removed", "kept", "released", "aliased", "not_reconciled", "media_held", "leftovers"]):
 		return false
 	for key in ["moved", "removed", "kept", "released", "aliased"]:
 		if not report[key].is_empty():
 			return false
-	return report["not_reconciled"] == "" and report["leftovers"] == 0
+	return report["not_reconciled"] == "" and report["media_held"] == "" and report["leftovers"] == 0
 
 
 ## Add to the record in [param out] an entry naming the image used in place, [param original], as

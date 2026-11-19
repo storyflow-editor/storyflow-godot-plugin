@@ -443,13 +443,15 @@ func _on_ws_sync_failed() -> void:
 	_show_report({})
 
 
-## Show what the last import's cleanup did: why it removed nothing, then what it removed, kept,
-## released and aliased, and the leftovers it counted. See StoryFlowReconcile.after_import.
+## Show what the last import's cleanup did: why it removed nothing or why it held media, then what it
+## removed, kept, released and aliased, and the leftovers it counted. See
+## StoryFlowReconcile.after_import.
 func _show_report(report: Dictionary) -> void:
 	var lines := PackedStringArray()
-	var why: String = report.get("not_reconciled", "")
-	if not why.is_empty():
-		lines.append(why)
+	for key in ["not_reconciled", "media_held"]:
+		var why: String = report.get(key, "")
+		if not why.is_empty():
+			lines.append(why)
 	for key in ["moved", "removed", "kept", "released", "aliased"]:
 		lines.append_array(PackedStringArray(report.get(key, [])))
 	if report.get("leftovers", 0) > 0:

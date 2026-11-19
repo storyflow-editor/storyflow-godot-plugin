@@ -60,6 +60,8 @@ static var _older_editor_noted := false
 var _previous_meta: Dictionary = {}
 ## The build, as the planner reads it.
 var _build: Dictionary = {}
+## The media paths the build lists that it holds no readable file for, in its order.
+var _missing_media: Array = []
 ## Each item of the build by [method _key], used as a set.
 var _in_build: Dictionary = {}
 ## The content folder of the StoryFlow Editor project beside the build, or an empty string.
@@ -68,9 +70,11 @@ var _content_dir: String = ""
 
 ## Plan the cleanup after [param importer] imported [param build_dir] into [param output_dir] as
 ## [param project], then carry it out with [method apply]. Returns the report:
-## [code]{ moved, removed, kept, released, aliased, not_reconciled, leftovers }[/code], each a list of
-## sentences but [code]not_reconciled[/code], why this sync removed nothing (empty when it
-## reconciled, or when it said so before), and [code]leftovers[/code], a count.
+## [code]{ moved, removed, kept, released, aliased, not_reconciled, media_held, leftovers }[/code],
+## each a list of sentences but [code]not_reconciled[/code], why this sync removed nothing (empty when
+## it reconciled, or when it said so before), [code]media_held[/code], why it neither moved nor
+## removed media while it reconciled the rest (empty when media were not held), and
+## [code]leftovers[/code], a count.
 ##
 ## Nothing runs when the build and output folders are the same folder, as on every launch, and the
 ## record stays as it was. An import with errors removes nothing and leaves the record as the
@@ -123,7 +127,9 @@ func after_import(importer: ImporterScript, project, build_dir: String, output_d
 		"media": contents["media"],
 	}
 	_content_dir = _content_folder_beside(build_dir)
-	var plan := PlannerScript.plan(_previous_meta, _build, _location_of.bind(output_dir), _media_hashes(build_dir))
+	var hashes := _media_hashes(build_dir)
+	_missing_media = _build["media"].filter(func(path): return not hashes.has(path))
+	var plan := PlannerScript.plan(_previous_meta, _build, _location_of.bind(output_dir), hashes)
 	if plan["skip"].is_empty():
 		var unread := _first_unread_script(project)
 		if not unread.is_empty():
@@ -158,6 +164,8 @@ func apply(plan: Dictionary, output_dir: String) -> Dictionary:
 	if plan["switched_project"]:
 		report["not_reconciled"] = "This output folder switched to another StoryFlow Editor project, so this sync removed nothing. Use a separate output folder for each project."
 	else:
+		if plan["media_held"]:
+			report["media_held"] = _media_held_sentence()
 		entries.append_array(_remove(_candidates(plan, written), _protected_files(entries, written, meta), output_dir, report))
 		for entry in plan["releases"]:
 			if not entry["file"].is_empty():
@@ -181,7 +189,20 @@ func apply(plan: Dictionary, output_dir: String) -> Dictionary:
 
 
 static func _new_report() -> Dictionary:
-	return {"moved": [], "removed": [], "kept": [], "released": [], "aliased": [], "not_reconciled": "", "leftovers": 0}
+	return {"moved": [], "removed": [], "kept": [], "released": [], "aliased": [], "not_reconciled": "",
+		"media_held": "", "leftovers": 0}
+
+
+## Why this sync neither moved nor removed media: the build holds none, or a media file it lists is
+## not in it. StoryFlow Editor lists a medium whose file is missing from its project, so one broken
+## reference holds every media cleanup, and the sentence names it.
+func _media_held_sentence() -> String:
+	if _build["data_only"]:
+		return "Media were neither moved nor removed: the build was exported with Data Only (Skip Assets), so it holds no media."
+	if _missing_media.size() == 1:
+		return "Media were neither moved nor removed: %s is listed in the build but isn't in it, as happens when its file is missing from the StoryFlow Editor project. Fix that reference in StoryFlow Editor, then sync again." % _missing_media[0]
+	return "Media were neither moved nor removed: %s and %s are listed in the build but aren't in it, as happens when their files are missing from the StoryFlow Editor project. Fix those references in StoryFlow Editor, then sync again." % [
+		_missing_media[0], _more_files(_missing_media.size() - 1, "media file")]
 
 
 ## "1 more file", "2 more files": [param count] more of [param noun].
@@ -314,6 +335,9 @@ func _candidates(plan: Dictionary, written: Dictionary) -> Array:
 		var why := "%s was deleted in StoryFlow Editor" % entry["source_path"]
 		if _in_build.has(_key(entry["kind"], entry["identity"])):
 			why = "it is an older copy of an item the build has elsewhere"
+		elif entry["kind"] == KIND_MEDIA:
+			# A medium leaves the build when nothing uses it, though its file may still be in the project
+			why = "nothing in StoryFlow Editor uses %s any more" % entry["source_path"]
 		candidates.append({"entry": entry, "why": why})
 	for move: Dictionary in plan["moves"]:
 		var entry: Dictionary = move["entry"]
@@ -576,8 +600,9 @@ static func _add_alias_lines(report: Dictionary, aliases: Dictionary, previous, 
 
 ## Log the report, the plugin's way: what was kept as a warning, the rest as lines of the Output log.
 static func _log(report: Dictionary) -> void:
-	if not report["not_reconciled"].is_empty():
-		print("StoryFlow: " + report["not_reconciled"])
+	for key in ["not_reconciled", "media_held"]:
+		if not report[key].is_empty():
+			print("StoryFlow: " + report[key])
 	for key in ["removed", "released", "aliased"]:
 		for line in report[key]:
 			print("StoryFlow: " + line)
