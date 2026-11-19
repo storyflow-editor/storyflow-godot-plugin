@@ -58,6 +58,7 @@ extends SceneTree
 ##   R23 A full sync whose build lacks a media file it lists holds media and names the file.
 ##   R24 A file that holds bytes but reads as no text keeps every media file the sync would remove.
 ##   R25 A C# file naming a copy keeps it.
+##   R26 A long report never pushes the dock's Import Project and Clean Up Leftovers out of view.
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
@@ -110,6 +111,7 @@ extends SceneTree
 ##   M7 A first sync with one error still leaves metadata the manager loads the project by.
 ##   M8 An import without the cleanup, as the .storyflow import plugin's, keeps the aliases and the
 ##      characters of the same project and the files Clean Up Leftovers leaves alone.
+##   M9 The dock leaves a metadata file it can't read as it is and reports it.
 ##
 ## A launched game reads the aliases the last sync recorded, so what still names the path a script or
 ## character had before it moved in StoryFlow Editor finds it, with one warning a run naming both
@@ -270,6 +272,7 @@ func _initialize() -> void:
 	_test_dock_save_keeps_the_record()
 	_test_first_sync_with_an_error_still_loads()
 	_test_an_import_without_the_cleanup_keeps_what_only_it_records()
+	_test_the_dock_leaves_an_unreadable_metadata_file_alone()
 
 	_test_deleted_files_go_to_the_trash()
 	_test_a_refused_trash_keeps_the_file()
@@ -296,6 +299,7 @@ func _initialize() -> void:
 	_test_a_missing_media_file_is_named()
 	_test_a_file_read_short_keeps_media()
 	_test_csharp_naming_a_copy_keeps_it()
+	_test_a_long_report_keeps_the_dock_buttons_in_view()
 
 	_test_leftovers_are_found()
 	_test_what_is_never_a_leftover()
@@ -1711,6 +1715,27 @@ func _test_an_import_without_the_cleanup_keeps_what_only_it_records() -> void:
 	_check("M8 and keeps the files left alone (got %s)" % [meta.get("ignored_leftovers")], meta.get("ignored_leftovers") == [stray])
 
 
+## M9: the dock adds its fields to the metadata after each Live Sync and keeps every other key. A
+## metadata file it can't read, as a merge conflict leaves one, is left as it is: rewritten from
+## scratch it would lose the record. The sync reports it. The real dock is driven.
+func _test_the_dock_leaves_an_unreadable_metadata_file_alone() -> void:
+	var build := _temp("m9/build")
+	var out := _temp("m9/out")
+	_export(build, {"scripts/main.json": MAIN_ID})
+	var project = _sync(build, out)
+	var conflicted := "<<<<<<< ours\n" + _read_text(out.path_join(META_NAME)) + "=======\n{}\n>>>>>>> theirs\n"
+	_write_text(out.path_join(META_NAME), conflicted)
+	_with_dock(_check_an_unreadable_metadata_file.bind(project, out, conflicted))
+
+
+func _check_an_unreadable_metadata_file(dock, project, out: String, conflicted: String) -> void:
+	dock._output_path_edit.text = out
+	dock._on_ws_sync_complete(project, 0)
+	_check("M9 the metadata file the dock can't read is left as it is",
+		_read_text(out.path_join(META_NAME)) == conflicted)
+	_check("M9 and the sync reports it (got %s)" % dock._status_label.text, dock._status_label.text.contains("1 errors"))
+
+
 # =============================================================================
 # The cleanup after each import
 # =============================================================================
@@ -2612,6 +2637,32 @@ func _test_csharp_naming_a_copy_keeps_it() -> void:
 	DirAccess.remove_absolute(code)
 
 
+## R26: the dock's report can run to many lines. It sits below Import Project and Clean Up Leftovers
+## and scrolls in the room they leave, so however long it is, it never makes the dock's content
+## taller and never pushes them out of view. The real dock is driven.
+func _test_a_long_report_keeps_the_dock_buttons_in_view() -> void:
+	_with_dock(_check_a_long_report)
+
+
+func _check_a_long_report(dock) -> void:
+	var content: Control = dock.get_child(0)
+	dock._show_report({})
+	var height := content.get_combined_minimum_size().y
+	var lines := []
+	for i in 60:
+		lines.append("Moved res://storyflow/scripts/chapter_%d/a_long_path_to_a_script.json to the trash: scripts/chapter_%d/a_long_path_to_a_script was deleted in StoryFlow Editor." % [i, i])
+	dock._show_report({"removed": lines})
+	_check("R26 [setup] the dock shows the long report", dock._report_label.text.contains("chapter_59"))
+	_check("R26 a long report leaves the dock's content as tall as it was (got %s, was %s)" % [content.get_combined_minimum_size().y, height],
+		content.get_combined_minimum_size().y == height)
+	var parent: Node = dock._report_label.get_parent()
+	_check("R26 the report scrolls", parent is ScrollContainer)
+	var order := content.get_children()
+	_check("R26 below Import Project and Clean Up Leftovers",
+		order.find(parent) > order.find(dock._import_button) and order.find(parent) > order.find(dock._cleanup_button))
+	dock._show_report({})
+
+
 # =============================================================================
 # Leftovers from syncs before the ownership record
 # =============================================================================
@@ -2727,10 +2778,10 @@ func _test_a_sync_counts_the_leftovers() -> void:
 	var out: String = made[1]
 	var report := _reconciled_sync(build, out)
 	_check("C3 a reconciling sync counts the leftovers (got %s)" % report.get("leftovers"), report.get("leftovers") == 3)
-	_check("C3 and names the command where the dock shows it (got %s)" % ReconcileScript.leftovers_note(3),
-		ReconcileScript.leftovers_note(3) == "Earlier syncs left 3 files that no sync tracks. To review them, press Clean Up Leftovers... in the StoryFlow Editor dock.")
+	_check("C3 and names the command where the dock shows it, the dock by the name on its tab (got %s)" % ReconcileScript.leftovers_note(3),
+		ReconcileScript.leftovers_note(3) == "Earlier syncs left 3 files that no sync tracks. To review them, press Clean Up Leftovers... in the StoryFlow dock.")
 	_check("C3 one leftover is one file (got %s)" % ReconcileScript.leftovers_note(1),
-		ReconcileScript.leftovers_note(1) == "Earlier syncs left 1 file that no sync tracks. To review it, press Clean Up Leftovers... in the StoryFlow Editor dock.")
+		ReconcileScript.leftovers_note(1) == "Earlier syncs left 1 file that no sync tracks. To review it, press Clean Up Leftovers... in the StoryFlow dock.")
 	_with_dock(_check_the_leftovers_note.bind(build, out))
 
 	ReconcileScript.new().clean_up_leftovers(ReconcileScript.find_leftovers(out), out)
@@ -2759,6 +2810,10 @@ func _check_the_leftovers_note(dock, build: String, out: String) -> void:
 		dock._report_label.text.contains(note))
 	_check("C3 the dock's button is named as the sentence names it (got %s)" % dock._cleanup_button.text,
 		dock._cleanup_button.text == "Clean Up Leftovers..." and note.contains(dock._cleanup_button.text))
+	# The editor shows the dock's node name on its tab, as the plugin names it
+	var plugin_source := FileAccess.get_file_as_string("res://addons/storyflow/storyflow_plugin.gd")
+	_check("C3 the sentence names the dock as its tab reads",
+		plugin_source.contains("_editor_dock.name = \"StoryFlow\"") and note.contains(" in the StoryFlow dock."))
 
 
 ## C4: Clean Up Leftovers pairs each leftover script with the one current script it shares a node id
@@ -3045,8 +3100,8 @@ func _check_the_clean_up_preview(dock, out: String) -> void:
 	_check("C7 the preview shows", dock._leftovers_dialog.visible)
 	var rows := _preview_rows(dock)
 	_check("C7 it lists each leftover ticked, with its kind, what uses it and its pair (got %s)" % [rows], rows == [
-		[true, notes, "Script", "Nothing loads it", "None"],
-		[true, intro, "Script", "Nothing loads it", "act1/intro"],
+		[true, notes, "Script", "Not checked: scripts are found by path", "None"],
+		[true, intro, "Script", "Not checked: scripts are found by path", "act1/intro"],
 		[true, old, "Media", "Nothing", "None"],
 	])
 	_check("C7 nothing goes before the confirm",

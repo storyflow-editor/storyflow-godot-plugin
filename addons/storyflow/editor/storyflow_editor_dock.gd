@@ -136,12 +136,6 @@ func _build_ui() -> void:
 	_status_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 	root.add_child(_status_label)
 
-	_report_label = Label.new()
-	_report_label.text = ""
-	_report_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_report_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	root.add_child(_report_label)
-
 	root.add_child(HSeparator.new())
 
 	# === Import Section ===
@@ -190,6 +184,19 @@ func _build_ui() -> void:
 	_cleanup_button.tooltip_text = "Review the files earlier syncs left in the output folder that no sync tracks, and move those you choose to the trash."
 	_cleanup_button.pressed.connect(_on_clean_up_pressed)
 	root.add_child(_cleanup_button)
+
+	# What the last import, sync or clean up did. Last, in a scroll that takes the room the rest leaves,
+	# so however long it runs it never pushes the buttons above out of view.
+	var report_scroll := ScrollContainer.new()
+	report_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	report_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(report_scroll)
+	_report_label = Label.new()
+	_report_label.text = ""
+	_report_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_report_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_report_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+	report_scroll.add_child(_report_label)
 
 	# Reusable file dialog (created once, shown on demand)
 	_file_dialog = FileDialog.new()
@@ -336,11 +343,12 @@ func _on_leftovers_confirmed() -> void:
 		_report_label.text = left if _report_label.text.is_empty() else _report_label.text + "\n" + left
 
 
-## What uses a leftover, as the preview shows it. A game no longer loads a leftover script, and what
-## names a media copy is what the project's scenes, resources and scripts name.
+## What uses a leftover, as the preview shows it. Scripts are found by their path, so nothing is
+## checked for one, and what names a media copy is what the project's scenes, resources and scripts
+## name.
 static func _used_by_text(leftover: Dictionary) -> String:
 	if leftover["kind"] == StoryFlowReconcileScript.KIND_SCRIPT:
-		return "Nothing loads it"
+		return "Not checked: scripts are found by path"
 	if not leftover["unreadable"].is_empty():
 		return "Can't tell: %s can't be read" % leftover["unreadable"]
 	if leftover["used_by"].is_empty():
@@ -476,8 +484,10 @@ func _set_project_on_manager(project: StoryFlowProject) -> void:
 
 
 ## Refresh the sync fields of the import metadata, preserving whatever the
-## importer wrote. Returns the number of write failures (0 or 1) so the caller
-## can fold them into the status it reports.
+## importer wrote. A metadata file that can't be read, as a merge conflict leaves
+## one, is left as it is: rewritten from scratch it would lose the ownership record.
+## Returns the number of failures (0 or 1), a write that failed or a file left as
+## it is, so the caller can fold them into the status it reports.
 func _update_import_meta(project: StoryFlowProject) -> int:
 	var output_dir := _get_output_dir()
 
@@ -487,10 +497,11 @@ func _update_import_meta(project: StoryFlowProject) -> int:
 	# Preserve existing meta fields
 	if FileAccess.file_exists(meta_path):
 		var existing := FileAccess.open(meta_path, FileAccess.READ)
-		if existing:
-			var json := JSON.new()
-			if json.parse(existing.get_as_text()) == OK and json.data is Dictionary:
-				meta = json.data
+		var json := JSON.new()
+		if existing == null or json.parse(existing.get_as_text()) != OK or not json.data is Dictionary:
+			push_error("StoryFlow: %s can't be read, so the dock left it as it is. Fix the file or delete it, then sync again." % meta_path)
+			return 1
+		meta = json.data
 
 	meta["script_paths"] = Array(project.get_all_script_paths())
 	meta["synced_at"] = Time.get_datetime_string_from_system()

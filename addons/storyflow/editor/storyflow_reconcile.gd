@@ -622,11 +622,11 @@ static func _log(report: Dictionary) -> void:
 # =============================================================================
 
 ## What a reconciling sync says of the [param count] leftovers it counts, naming the command that
-## cleans them up as the dock shows it.
+## cleans them up as the dock shows it, and the dock as its tab reads.
 static func leftovers_note(count: int) -> String:
 	if count == 1:
-		return "Earlier syncs left 1 file that no sync tracks. To review it, press %s in the StoryFlow Editor dock." % CLEAN_UP_COMMAND
-	return "Earlier syncs left %d files that no sync tracks. To review them, press %s in the StoryFlow Editor dock." % [count, CLEAN_UP_COMMAND]
+		return "Earlier syncs left 1 file that no sync tracks. To review it, press %s in the StoryFlow dock." % CLEAN_UP_COMMAND
+	return "Earlier syncs left %d files that no sync tracks. To review them, press %s in the StoryFlow dock." % [count, CLEAN_UP_COMMAND]
 
 
 ## What syncs from before the ownership record left in [param output_dir], which no sync can
