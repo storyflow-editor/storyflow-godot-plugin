@@ -1,6 +1,6 @@
 extends SceneTree
-## What Live Sync leaves in the output folder: the launch filter and the ownership record kept in
-## storyflow_import_meta.json.
+## What Live Sync leaves in the output folder: the launch filter, the ownership record kept in
+## storyflow_import_meta.json, the reconcile planner and the cleanup after each import.
 ##
 ## A launched game reloads the output folder, so a script an earlier sync left there must not come
 ## back at the next launch. The reload loads only the scripts project.json's contents list names,
@@ -8,6 +8,39 @@ extends SceneTree
 ## import writes what the game needs to find and load its project, and a clean sync of a build that
 ## lists its contents records what it wrote there, so a later sync can tell its own files from
 ## anything else.
+##
+## The planner (StoryFlowReconcilePlanner) is the Unreal plugin's, rule for rule, and so are its
+## tests: P1 to P23 of the planner table the three plugins share, the kept copy and carrier cases,
+## one test per skip reason, then what GDScript adds as Unity's C# does (the planner leaves the
+## record as it was and reads a damaged one). Each writes a record and a build by hand, says where
+## each entry's file is (Inside unless placed) and reads the plan. Paths are in the form the plan
+## uses: a script's contents path without .json, a character's record key, a Data Asset's id and a
+## media path.
+##
+## The cleanup (StoryFlowReconcile) runs after each import from the dock and Live Sync. The trash
+## is stood in for in every test, so no file ever reaches the system's trash:
+##   R1  Files of items deleted in StoryFlow Editor go to the trash with their .import, and leave
+##       the record.
+##   R2  A file the trash refuses is kept, listed and recorded pending, and goes at a later sync.
+##   R3  A copy another current media path still flattens to is never removed, nor is a renamed
+##       medium's copy that the new path flattens to as well.
+##   R4  A .tscn or .tres naming a copy's res:// path or uid keeps it, and lists what uses it;
+##       a script needs no such check.
+##   R5  Folders the removals emptied are pruned bottom-up, never the output root.
+##   R6  Nothing runs when the build and output folders are the same, however they are spelled.
+##   R7  Paths are compared after globalize_path, simplify_path and case folding.
+##   R8  In-place images, originals in StoryFlow Editor's content folder, are never touched.
+##   R9  A build without contents changes nothing, and the dock says once that a newer StoryFlow
+##       Editor enables cleanup.
+##   R10 With the output folder holding the content folder or set to res://, only recorded files
+##       are ever touched.
+##   R11 An import with errors reconciles nothing and leaves the record as the importer kept it.
+##   R12 A skipped build, and one that lacks a listed script, keep the previous record exactly.
+##   R13 A moved script's old file goes and its alias is recorded; a moved character is aliased.
+##   R14 A build of another project switches the folder: its own items recorded, nothing removed.
+##   R15 Media are held in a data-only sync: neither removed nor recorded as gone.
+##   R16 A deleted script's path taken by a new one: the file is the new script's, nothing goes.
+##   R17 A Live Sync shows its report in the dock.
 ##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
@@ -35,16 +68,41 @@ extends SceneTree
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const DockScript := preload("res://addons/storyflow/editor/storyflow_editor_dock.gd")
 const ManagerScript := preload("res://addons/storyflow/core/storyflow_manager.gd")
+const PlannerScript := preload("res://addons/storyflow/editor/storyflow_reconcile_planner.gd")
+const ReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
 
 const META_NAME := "storyflow_import_meta.json"
 const SETTINGS_PATH := DockScript.SETTINGS_PATH
 const RECORD_KEYS := ["record_version", "project_id", "last_reconciled_export", "owned_files",
 	"script_aliases", "character_aliases"]
 const PROJECT_ID := "5d0f8a52-3c1e-4b7a-9f26-0c4d8e1b7a93"
+const OTHER_PROJECT_ID := "0b9e8d7c-6a5f-4e3d-8c2b-1a0f9e8d7c6b"
 const EXPORTED_AT := "2026-11-19T10:00:00.000Z"
 const MAIN_ID := "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 const INTRO_ID := "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 const OLD_ID := "11112222333344445555666677778888"
+
+# The planner tests' record and builds: the export the record last reconciled, and a later one,
+# the export time of every build unless set.
+const LAST_EXPORT := "2026-11-17T09:00:00.000Z"
+const NEXT_EXPORT := "2026-11-18T10:30:00.000Z"
+
+# Script ids, named after the table's scripts a, b, c, d and e.
+const ID_A := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const ID_B := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const ID_C := "cccccccccccccccccccccccccccccccc"
+const ID_D := "dddddddddddddddddddddddddddddddd"
+const ID_E := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+const HERO := "da_hero0001"
+const SWORD := "da_sword0001"
+const BLADE := "da_blade0002"
+
+# The record's kinds, as storyflow_import_meta.json spells them.
+const SCRIPT := "script"
+const CHARACTER := "character"
+const DATA_ASSET := "data_asset"
+const MEDIA := "media"
 
 var _checks: int = 0
 var _failures: int = 0
@@ -52,6 +110,10 @@ var _failures: int = 0
 var _temp_root: String = ""
 ## Scratch space inside the Godot project, where images are used in place.
 var _inside_root: String = ""
+## Every path the reconcile handed the trash, as it handed them.
+var _trashed: Array = []
+## Paths the trash refuses.
+var _trash_refuses: Array = []
 
 
 func _initialize() -> void:
@@ -60,6 +122,42 @@ func _initialize() -> void:
 	_temp_root = OS.get_user_data_dir().path_join("sf_live_sync_reconcile_%d" % stamp)
 	_inside_root = "res://tests/_live_sync_reconcile_tmp_%d" % stamp
 	DirAccess.make_dir_recursive_absolute(_temp_root)
+	# Every reconcile this test runs, the dock's and Live Sync's included, uses the stand-in
+	var real_trash: Callable = ReconcileScript.trash
+	ReconcileScript.trash = _trash
+
+	_test_plan_p1()
+	_test_plan_p2()
+	_test_plan_p3()
+	_test_plan_p4()
+	_test_plan_p5()
+	_test_plan_p6()
+	_test_plan_p7()
+	_test_plan_p8()
+	_test_plan_p9()
+	_test_plan_p10()
+	_test_plan_p11()
+	_test_plan_p12()
+	_test_plan_p13()
+	_test_plan_p14()
+	_test_plan_p15()
+	_test_plan_p16()
+	_test_plan_p17()
+	_test_plan_p18()
+	_test_plan_p19()
+	_test_plan_p20()
+	_test_plan_p21()
+	_test_plan_p22()
+	_test_plan_p23()
+	_test_plan_kept_copy()
+	_test_plan_restored_kept_copies()
+	_test_plan_carrier_in_folder()
+	_test_plan_skip_no_manifest()
+	_test_plan_skip_invalid_ids()
+	_test_plan_skip_path_outside_build()
+	_test_plan_skip_older_build()
+	_test_plan_is_pure_and_deterministic()
+	_test_plan_reads_a_damaged_record()
 
 	_test_stale_script_is_not_loaded_with_contents()
 	_test_stale_script_is_not_loaded_with_meta_script_paths()
@@ -76,6 +174,25 @@ func _initialize() -> void:
 	_test_dock_save_keeps_the_record()
 	_test_first_sync_with_an_error_still_loads()
 
+	_test_deleted_files_go_to_the_trash()
+	_test_a_refused_trash_keeps_the_file()
+	_test_current_flattened_copies_are_never_removed()
+	_test_scenes_naming_a_copy_keep_it()
+	_test_emptied_folders_are_pruned()
+	_test_nothing_runs_in_the_build_folder()
+	_test_paths_compare_canonically()
+	_test_in_place_images_are_never_touched()
+	_test_build_without_contents_changes_nothing()
+	_test_only_recorded_files_are_touched()
+	_test_import_with_errors_reconciles_nothing()
+	_test_skipped_builds_keep_the_record()
+	_test_moved_items_are_aliased()
+	_test_another_project_switches_the_folder()
+	_test_data_only_sync_holds_media()
+	_test_reused_path_belongs_to_the_new_script()
+	_test_live_sync_shows_its_report()
+
+	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
 	_rm_rf(_inside_root)
 
@@ -85,6 +202,847 @@ func _initialize() -> void:
 		print("%d OF %d CHECKS FAILED" % [_failures, _checks])
 	print("Live sync reconcile: %d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+# =============================================================================
+# The planner: P1 to P23 of the table the three plugins share
+# =============================================================================
+
+## P1: an empty record and a build with ids: the record adopts the build's project and lists every
+## item.
+func _test_plan_p1() -> void:
+	var build = _plan_build() \
+		.with_script("scripts/main.json", ID_A).with_script("act1/intro.json", ID_B) \
+		.with_character(HERO, "characters\\hero.sfc") \
+		.with_data_asset(SWORD) \
+		.with_media("images/bg.png", "hash-bg").with_media("audio/intro/intro_01.mp3", "hash-intro")
+	var plan := _plan_for({}, build)
+
+	_reconciles("P1 adopting", plan)
+	_nothing_done("P1 adopting", plan)
+	_check("P1 no script aliases", plan["script_aliases"].is_empty())
+	_check("P1 no character aliases", plan["character_aliases"].is_empty())
+	_check("P1 media are not held", not plan["media_held"])
+	_check("P1 the record lists every item (got %d)" % plan["new_owned"].size(), plan["new_owned"].size() == 6)
+	_recorded("P1 the main script", plan, SCRIPT, ID_A, "scripts/main", null)
+	_recorded("P1 the intro script", plan, SCRIPT, ID_B, "act1/intro", null)
+	_recorded("P1 the hero", plan, CHARACTER, HERO, "characters\\hero.sfc", null)
+	_recorded("P1 the sword", plan, DATA_ASSET, SWORD, SWORD, null)
+	_recorded("P1 the background", plan, MEDIA, "images/bg.png", "images/bg.png", null)
+	_recorded("P1 the intro line", plan, MEDIA, "audio/intro/intro_01.mp3", "audio/intro/intro_01.mp3", null)
+	_check("P1 the background's content hash", _hash_of(plan, "images/bg.png") == "hash-bg")
+
+
+## P2: script a moved from scripts/x.json to act1/x.json.
+func _test_plan_p2() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var plan := _plan_for(_plan_record([a]), _plan_build().with_script("act1/x.json", ID_A))
+
+	_reconciles("P2 a moved", plan)
+	_check("P2 one move", plan["moves"].size() == 1)
+	_moves("P2 a", plan, a, "act1/x")
+	_check("P2 nothing vacated", plan["vacate"].is_empty())
+	_check("P2 nothing removed", plan["removals"].is_empty())
+	_check("P2 one script alias, scripts/x to act1/x (got %s)" % [plan["script_aliases"]],
+		plan["script_aliases"] == {"scripts/x": "act1/x"})
+	_check("P2 the record lists a alone", plan["new_owned"].size() == 1)
+	_recorded("P2 a", plan, SCRIPT, ID_A, "act1/x", a)
+
+
+## P3: a folder of three scripts moved into act1.
+func _test_plan_p3() -> void:
+	var a := _script_entry(ID_A, "chapter1/a")
+	var b := _script_entry(ID_B, "chapter1/b")
+	var c := _script_entry(ID_C, "chapter1/c")
+	var build = _plan_build().with_script("act1/chapter1/a.json", ID_A) \
+		.with_script("act1/chapter1/b.json", ID_B).with_script("act1/chapter1/c.json", ID_C)
+	var plan := _plan_for(_plan_record([a, b, c]), build)
+
+	_reconciles("P3 a folder moved", plan)
+	_check("P3 three moves", plan["moves"].size() == 3)
+	_moves("P3 a", plan, a, "act1/chapter1/a")
+	_moves("P3 b", plan, b, "act1/chapter1/b")
+	_moves("P3 c", plan, c, "act1/chapter1/c")
+	_check("P3 three script aliases, each to its path now (got %s)" % [plan["script_aliases"]],
+		plan["script_aliases"] == {"chapter1/a": "act1/chapter1/a", "chapter1/b": "act1/chapter1/b",
+			"chapter1/c": "act1/chapter1/c"})
+	_check("P3 nothing removed", plan["removals"].is_empty())
+	_check("P3 the record lists the three scripts", plan["new_owned"].size() == 3)
+
+
+## P4: scripts a and b swap paths: two moves and two aliases. The aliases are inert, since a lookup
+## tries an alias only for a path no real script has, and they stay at the next sync.
+func _test_plan_p4() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var b := _script_entry(ID_B, "scripts/y")
+	var build = _plan_build().with_script("scripts/x.json", ID_B).with_script("scripts/y.json", ID_A)
+	var plan := _plan_for(_plan_record([a, b]), build)
+
+	_reconciles("P4 a swap", plan)
+	_check("P4 two moves", plan["moves"].size() == 2)
+	_moves("P4 a", plan, a, "scripts/y")
+	_moves("P4 b", plan, b, "scripts/x")
+	_check("P4 nothing vacated: both items are still in the build", plan["vacate"].is_empty())
+	_check("P4 nothing removed", plan["removals"].is_empty())
+	_check("P4 two script aliases (got %s)" % [plan["script_aliases"]],
+		plan["script_aliases"] == {"scripts/x": "scripts/y", "scripts/y": "scripts/x"})
+	_recorded("P4 a", plan, SCRIPT, ID_A, "scripts/y", a)
+	_recorded("P4 b", plan, SCRIPT, ID_B, "scripts/x", b)
+
+	# The next sync of the same build changes nothing: the swap's aliases stay.
+	var next := _plan_record(plan["new_owned"])
+	next["script_aliases"] = plan["script_aliases"]
+	var again := _plan_for(next, build)
+	_nothing_done("P4 the same build again", again)
+	_check("P4 the same build again keeps the swap's aliases (got %s)" % [again["script_aliases"]],
+		again["script_aliases"] == plan["script_aliases"])
+
+
+## P5: script a deleted; b stays.
+func _test_plan_p5() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var b := _script_entry(ID_B, "scripts/y")
+	var plan := _plan_for(_plan_record([a, b]), _plan_build().with_script("scripts/y.json", ID_B))
+
+	_reconciles("P5 a deleted", plan)
+	_check("P5 one removal", plan["removals"].size() == 1)
+	if plan["removals"].size() == 1:
+		_check("P5 a is removed", plan["removals"][0]["identity"] == ID_A)
+		_check("P5 the removal names a's file", plan["removals"][0]["file"] == a["file"])
+	_check("P5 nothing vacated", plan["vacate"].is_empty())
+	_check("P5 nothing moves", plan["moves"].is_empty())
+	_check("P5 no script aliases", plan["script_aliases"].is_empty())
+	_check("P5 the record lists b alone", plan["new_owned"].size() == 1)
+	_recorded("P5 b", plan, SCRIPT, ID_B, "scripts/y", b)
+
+
+## P6: a deleted, and a new script c made at a's path: a's file makes way, c is imported fresh.
+func _test_plan_p6() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var record := _plan_record([a])
+	var build = _plan_build().with_script("scripts/x.json", ID_C)
+	var plan := _plan_for(record, build)
+
+	_reconciles("P6 a path reused", plan)
+	_check("P6 one vacate", plan["vacate"].size() == 1)
+	if plan["vacate"].size() == 1:
+		_check("P6 a is vacated", plan["vacate"][0]["entry"]["identity"] == ID_A)
+		_check("P6 a is vacated for its path", plan["vacate"][0]["for"] == "scripts/x")
+		_check("P6 the vacate names a's file", plan["vacate"][0]["entry"]["file"] == a["file"])
+	_check("P6 a is vacated, not removed after the import", plan["removals"].is_empty())
+	_check("P6 nothing moves", plan["moves"].is_empty())
+	_check("P6 the record lists c alone", plan["new_owned"].size() == 1)
+	_recorded("P6 c", plan, SCRIPT, ID_C, "scripts/x", null)
+
+	# A file moved elsewhere by hand no longer holds the path: removed after the import like any
+	# other, not vacated.
+	var moved := _plan_for(record, build, _placed([a], PlannerScript.Location.INSIDE_ELSEWHERE))
+	_check("P6 a moved by hand: nothing vacated", moved["vacate"].is_empty())
+	_check("P6 a moved by hand: one removal, a",
+		moved["removals"].size() == 1 and moved["removals"][0]["identity"] == ID_A)
+
+
+## P7: a script deleted and made again at the same path gets the same path-derived id: the import
+## updates it in place.
+func _test_plan_p7() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var plan := _plan_for(_plan_record([a]), _plan_build().with_script("scripts/x.json", ID_A))
+
+	_reconciles("P7 made again", plan)
+	_nothing_done("P7 made again", plan)
+	_check("P7 no script aliases", plan["script_aliases"].is_empty())
+	_check("P7 the record lists a alone", plan["new_owned"].size() == 1)
+	_recorded("P7 a", plan, SCRIPT, ID_A, "scripts/x", a)
+
+
+## P8: character da_hero0001 moved: it moves and its old record key leads to the new one.
+func _test_plan_p8() -> void:
+	var hero := _character_entry(HERO, "characters\\hero.sfc")
+	var plan := _plan_for(_plan_record([hero]), _plan_build().with_character(HERO, "characters\\heroes\\hero.sfc"))
+
+	_reconciles("P8 a character moved", plan)
+	_check("P8 one move", plan["moves"].size() == 1)
+	_moves("P8 the hero", plan, hero, "characters\\heroes\\hero.sfc")
+	_check("P8 one character alias, the old key to the new key (got %s)" % [plan["character_aliases"]],
+		plan["character_aliases"] == {"characters\\hero.sfc": "characters\\heroes\\hero.sfc"})
+	_check("P8 no script aliases", plan["script_aliases"].is_empty())
+	_check("P8 nothing removed", plan["removals"].is_empty())
+	_recorded("P8 the hero", plan, CHARACTER, HERO, "characters\\heroes\\hero.sfc", hero)
+
+
+## P9: Data Asset da_blade0002 gone from data-assets.json; da_sword0001 stays.
+func _test_plan_p9() -> void:
+	var sword := _data_asset_entry(SWORD)
+	var blade := _data_asset_entry(BLADE)
+	var plan := _plan_for(_plan_record([sword, blade]), _plan_build().with_data_asset(SWORD))
+
+	_reconciles("P9 a Data Asset deleted", plan)
+	_check("P9 one removal, the blade", plan["removals"].size() == 1 and plan["removals"][0]["identity"] == BLADE)
+	_check("P9 nothing moves", plan["moves"].is_empty())
+	_check("P9 nothing vacated", plan["vacate"].is_empty())
+	_check("P9 the record lists the sword alone", plan["new_owned"].size() == 1)
+	_recorded("P9 the sword", plan, DATA_ASSET, SWORD, SWORD, sword)
+
+
+## P10: a media file renamed, its content hash unique on both sides: it moves. A file whose content
+## changed at the same path is the same item: it stays, and the record takes its new hash.
+func _test_plan_p10() -> void:
+	var old := _media_entry("images/old.png", "hash-bg")
+	var edited := _media_entry("images/edited.png", "hash-before")
+	var build = _plan_build().with_media("images/new.png", "hash-bg").with_media("images/edited.png", "hash-after")
+	var plan := _plan_for(_plan_record([old, edited]), build)
+
+	_reconciles("P10 a media file renamed", plan)
+	_check("P10 media are not held", not plan["media_held"])
+	_check("P10 one move", plan["moves"].size() == 1)
+	_moves("P10 the image", plan, old, "images/new.png")
+	_check("P10 nothing removed", plan["removals"].is_empty())
+	_check("P10 media get no script aliases", plan["script_aliases"].is_empty())
+	_check("P10 media get no character aliases", plan["character_aliases"].is_empty())
+	_check("P10 the record lists each image once", plan["new_owned"].size() == 2)
+	_recorded("P10 the image", plan, MEDIA, "images/new.png", "images/new.png", old)
+	_check("P10 the image keeps its content hash", _hash_of(plan, "images/new.png") == "hash-bg")
+	_recorded("P10 the edited image", plan, MEDIA, "images/edited.png", "images/edited.png", edited)
+	_check("P10 the edited image takes its new content hash", _hash_of(plan, "images/edited.png") == "hash-after")
+
+	# A gone file's hash, unique on both sides, names a file another entry carries on by its path:
+	# bg.png took old.png's content and old.png was deleted. Nothing is renamed onto bg.png.
+	var gone := _media_entry("images/old.png", "hash-old")
+	var background := _media_entry("images/bg.png", "hash-bg")
+	var taken := _plan_for(_plan_record([gone, background]), _plan_build().with_media("images/bg.png", "hash-old"))
+	_check("P10 a path already carried: nothing moves", taken["moves"].is_empty())
+	_check("P10 a path already carried: old.png is removed",
+		taken["removals"].size() == 1 and taken["removals"][0]["file"] == gone["file"])
+	_check("P10 a path already carried: one entry for bg.png", _count_entries(taken["new_owned"], "images/bg.png") == 1)
+	_recorded("P10 a path already carried", taken, MEDIA, "images/bg.png", "images/bg.png", background)
+
+
+## P11: two media files with the same hash: no move, the old one follows the removal rules.
+func _test_plan_p11() -> void:
+	# Two media files of the build share the gone file's hash.
+	var plan := _plan_for(_plan_record([_media_entry("images/old.png", "hash-same")]),
+		_plan_build().with_media("images/a.png", "hash-same").with_media("images/b.png", "hash-same"))
+	_reconciles("P11 two build files share a hash", plan)
+	_check("P11 two build files share a hash: nothing moves", plan["moves"].is_empty())
+	_check("P11 two build files share a hash: the old image is removed",
+		plan["removals"].size() == 1 and plan["removals"][0]["identity"] == "images/old.png")
+	_check("P11 two build files share a hash: the record lists both new files", plan["new_owned"].size() == 2)
+	_recorded("P11 images/a.png", plan, MEDIA, "images/a.png", "images/a.png", null)
+	_recorded("P11 images/b.png", plan, MEDIA, "images/b.png", "images/b.png", null)
+
+	# Two media entries of the record share the hash of the one new file.
+	var twins := _plan_for(_plan_record([_media_entry("images/one.png", "hash-twin"), _media_entry("images/two.png", "hash-twin")]),
+		_plan_build().with_media("images/three.png", "hash-twin"))
+	_reconciles("P11 two record entries share a hash", twins)
+	_check("P11 two record entries share a hash: nothing moves", twins["moves"].is_empty())
+	_check("P11 two record entries share a hash: both are removed", twins["removals"].size() == 2)
+	_check("P11 two record entries share a hash: the record lists the new file", twins["new_owned"].size() == 1)
+	_recorded("P11 images/three.png", twins, MEDIA, "images/three.png", "images/three.png", null)
+
+
+## P12: a data-only sync holds media; scripts, characters and Data Assets still reconcile.
+func _test_plan_p12() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var keep := _media_entry("images/keep.png", "hash-keep")
+	var gone := _media_entry("images/gone.png", "hash-gone")
+	var record := _plan_record([a, _character_entry(HERO, "characters\\hero.sfc"), _data_asset_entry(SWORD), keep, gone])
+	var build = _plan_build().with_script("act1/x.json", ID_A) \
+		.with_media("images/keep.png", "").with_media("images/renamed.png", "")
+	build.info["data_only"] = true
+	var plan := _plan_for(record, build)
+
+	_reconciles("P12 a data-only sync", plan)
+	_check("P12 media are held", plan["media_held"])
+	_check("P12 the script alone moves", plan["moves"].size() == 1)
+	_moves("P12 a", plan, a, "act1/x")
+	_check("P12 the script's alias", plan["script_aliases"].get("scripts/x") == "act1/x")
+	_check("P12 the character and the Data Asset are removed, no media",
+		plan["removals"].size() == 2 and _lists(plan["removals"], HERO) and _lists(plan["removals"], SWORD))
+	_check("P12 the record lists the script and both images", plan["new_owned"].size() == 3)
+	_recorded("P12 the image still listed", plan, MEDIA, "images/keep.png", "images/keep.png", keep)
+	_recorded("P12 the image gone from the list, held", plan, MEDIA, "images/gone.png", "images/gone.png", gone)
+	_check("P12 an image with no file in the build keeps its hash", _hash_of(plan, "images/keep.png") == "hash-keep")
+	_check("P12 a media path with no file gets no entry", not _lists(plan["new_owned"], "images/renamed.png"))
+
+
+## P13: a full sync whose build lacks a media file it lists holds media: no rename, no removal, no
+## move back.
+func _test_plan_p13() -> void:
+	var old := _media_entry("images/old.png", "hash-a")
+	var gone := _media_entry("images/gone.png", "hash-gone")
+	var moved := _media_entry("images/moved.png", "hash-moved")
+	var build = _plan_build().with_media("images/a.png", "hash-a").with_media("images/missing.png", "") \
+		.with_media("images/moved.png", "hash-moved")
+	var plan := _plan_for(_plan_record([old, gone, moved]), build, _placed([moved], PlannerScript.Location.INSIDE_ELSEWHERE))
+
+	_reconciles("P13 a media file missing", plan)
+	_check("P13 media are held", plan["media_held"])
+	_nothing_done("P13 held media", plan)
+	_check("P13 the record lists the three held entries and the file in the build", plan["new_owned"].size() == 4)
+	_recorded("P13 the image a rename would have moved", plan, MEDIA, "images/old.png", "images/old.png", old)
+	_recorded("P13 the image a removal would have taken", plan, MEDIA, "images/gone.png", "images/gone.png", gone)
+	_recorded("P13 the image moved by hand", plan, MEDIA, "images/moved.png", "images/moved.png", moved)
+	_recorded("P13 the file in the build", plan, MEDIA, "images/a.png", "images/a.png", null)
+	_check("P13 the missing file gets no entry", not _lists(plan["new_owned"], "images/missing.png"))
+
+
+## P14: another project's build: the folder switches, the record forgets the old entries, nothing
+## moves or goes. A script both projects share by its path-derived id is forgotten too.
+func _test_plan_p14() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _script_entry(ID_C, "scripts/old"),
+		_character_entry(HERO, "characters\\hero.sfc")])
+	record["project_id"] = OTHER_PROJECT_ID
+	record["script_aliases"] = {"scripts/older": "scripts/old"}
+	record["character_aliases"] = {"characters\\old.sfc": "characters\\hero.sfc"}
+	var build = _plan_build().with_script("scripts/x.json", ID_A).with_script("scripts/y.json", ID_B) \
+		.with_media("images/bg.png", "hash-bg")
+	var asked := [0]
+	var plan := PlannerScript.plan(record, build.info, _counting_inside(asked), build.media_hashes)
+
+	_check("P14 the build reconciles", plan["skip"] == "")
+	_check("P14 the folder switches projects", plan["switched_project"])
+	_nothing_done("P14 a project switch", plan)
+	_check("P14 a switch never asks where the old project's files are (asked %d)" % asked[0], asked[0] == 0)
+	_check("P14 the old project's script aliases are forgotten", plan["script_aliases"].is_empty())
+	_check("P14 the old project's character aliases are forgotten", plan["character_aliases"].is_empty())
+	_check("P14 the record lists the build's items alone", plan["new_owned"].size() == 3)
+	_recorded("P14 the shared script", plan, SCRIPT, ID_A, "scripts/x", null)
+	_recorded("P14 b", plan, SCRIPT, ID_B, "scripts/y", null)
+	_recorded("P14 the background", plan, MEDIA, "images/bg.png", "images/bg.png", null)
+	_check("P14 the old project's script is forgotten", not _lists(plan["new_owned"], ID_C))
+	_check("P14 the old project's character is forgotten", not _lists(plan["new_owned"], HERO))
+
+
+## P15: a build older than the last one reconciled: skipped, though it moves a and deletes b.
+func _test_plan_p15() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _script_entry(ID_B, "scripts/y")])
+	record["script_aliases"] = {"scripts/old": "scripts/x"}
+	var build = _plan_build().with_script("act1/x.json", ID_A)
+	build.info["modified"] = "2026-11-17T08:59:59.999Z"
+	var asked := [0]
+	var plan := PlannerScript.plan(record, build.info, _counting_inside(asked), build.media_hashes)
+
+	_skipped("P15 an older build", plan, record, PlannerScript.SKIP_OLDER_BUILD)
+	_check("P15 the reason is olderBuild", plan["skip"] == "olderBuild")
+	_check("P15 a skip never asks where a file is (asked %d)" % asked[0], asked[0] == 0)
+
+
+## P16: no projectId or no contents: noManifest.
+func _test_plan_p16() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _media_entry("images/bg.png", "hash-bg")])
+
+	# No projectId: the project has none, so nothing tells this build's project from another's.
+	var no_project_id = _plan_build().with_script("act1/x.json", ID_A)
+	no_project_id.info["project_id"] = ""
+	var without_id := _plan_for(record, no_project_id)
+	_skipped("P16 no project id", without_id, record, PlannerScript.SKIP_NO_MANIFEST)
+	_check("P16 no project id: the reason is noManifest", without_id["skip"] == "noManifest")
+
+	# No contents: a build from an older StoryFlow Editor lists nothing, so every item would read as
+	# deleted.
+	var no_contents = _plan_build()
+	no_contents.info["has_contents"] = false
+	var without_contents := _plan_for(record, no_contents)
+	_skipped("P16 no contents", without_contents, record, PlannerScript.SKIP_NO_MANIFEST)
+	_check("P16 no contents: the reason is noManifest", without_contents["skip"] == "noManifest")
+
+
+## P17: an entry an earlier sync kept pending, still not in the build: a removal again. One whose
+## item came back is carried on, no longer pending.
+func _test_plan_p17() -> void:
+	var a := _pending(_script_entry(ID_A, "scripts/x"))
+	var b := _pending(_script_entry(ID_B, "scripts/y"))
+	var plan := _plan_for(_plan_record([a, b]), _plan_build().with_script("scripts/y.json", ID_B))
+
+	_reconciles("P17 pending entries", plan)
+	_check("P17 one removal, the pending a", plan["removals"].size() == 1 and plan["removals"][0]["identity"] == ID_A)
+	_check("P17 nothing moves", plan["moves"].is_empty())
+	_check("P17 the record lists b alone", plan["new_owned"].size() == 1)
+	_recorded("P17 b, back in the build", plan, SCRIPT, ID_B, "scripts/y", b)
+
+	# A pending entry does not stand for the path it was kept at. e was deleted and kept pending, its
+	# file moved aside for d, which holds scripts/e now: the alias to scripts/e leads to d and stays,
+	# and e is removed.
+	var kept_e := _pending(_script_entry(ID_E, "scripts/e"))
+	var kept := _plan_record([kept_e, _script_entry(ID_D, "scripts/e")])
+	kept["script_aliases"] = {"scripts/old": "scripts/e"}
+	var kept_plan := _plan_for(kept, _plan_build().with_script("scripts/e.json", ID_D),
+		_placed([kept_e], PlannerScript.Location.INSIDE_ELSEWHERE))
+	_check("P17 a kept entry at d's path: the alias to d stays (got %s)" % [kept_plan["script_aliases"]],
+		kept_plan["script_aliases"].get("scripts/old") == "scripts/e")
+	_check("P17 a kept entry at d's path: e is removed", _lists(kept_plan["removals"], ID_E))
+
+
+## P18: files moved out of the output folder by hand are released: dropped from the record and left
+## alone, whether or not their item is still in the build. The import makes a fresh one for an item
+## still there.
+func _test_plan_p18() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var b := _script_entry(ID_B, "scripts/y")
+	var hero := _character_entry(HERO, "characters\\hero.sfc")
+	var build = _plan_build().with_script("scripts/x.json", ID_A).with_script("scripts/y.json", ID_B)
+	var plan := _plan_for(_plan_record([a, hero, b]), build, _placed([a, hero], PlannerScript.Location.OUTSIDE))
+
+	_reconciles("P18 files moved out", plan)
+	_check("P18 two releases", plan["releases"].size() == 2)
+	_check("P18 a is released", _lists(plan["releases"], ID_A))
+	_check("P18 the hero is released, not removed", _lists(plan["releases"], HERO))
+	_check("P18 nothing removed", plan["removals"].is_empty())
+	_check("P18 nothing moves", plan["moves"].is_empty())
+	_check("P18 nothing vacated", plan["vacate"].is_empty())
+	_check("P18 the record lists a and b", plan["new_owned"].size() == 2)
+	_recorded("P18 a, made fresh", plan, SCRIPT, ID_A, "scripts/x", null)
+	_recorded("P18 b", plan, SCRIPT, ID_B, "scripts/y", b)
+	_check("P18 the record drops the hero", not _lists(plan["new_owned"], HERO))
+
+
+## P19: files moved elsewhere inside the output folder by hand move back to their paths: no alias,
+## since no path changed.
+func _test_plan_p19() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var background := _media_entry("images/bg.png", "hash-bg")
+	var sword := _data_asset_entry(SWORD)
+	var build = _plan_build().with_script("scripts/x.json", ID_A).with_media("images/bg.png", "hash-bg") \
+		.with_data_asset(SWORD)
+	var plan := _plan_for(_plan_record([a, background, sword]), build,
+		_placed([a, background, sword], PlannerScript.Location.INSIDE_ELSEWHERE))
+
+	_reconciles("P19 files moved inside", plan)
+	_check("P19 three moves back", plan["moves"].size() == 3)
+	_moves("P19 a", plan, a, "scripts/x")
+	_moves("P19 the background", plan, background, "images/bg.png")
+	_moves("P19 the sword", plan, sword, SWORD)
+	_check("P19 no script alias", plan["script_aliases"].is_empty())
+	_check("P19 nothing removed", plan["removals"].is_empty())
+	_check("P19 nothing released", plan["releases"].is_empty())
+	_recorded("P19 a", plan, SCRIPT, ID_A, "scripts/x", a)
+	_recorded("P19 the background", plan, MEDIA, "images/bg.png", "images/bg.png", background)
+	_recorded("P19 the sword", plan, DATA_ASSET, SWORD, SWORD, sword)
+
+
+## P20: an alias A to B, then the item at B moves to C: A to C and B to C. For a script and for a
+## character.
+func _test_plan_p20() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/b"), _character_entry(HERO, "characters\\b.sfc")])
+	record["script_aliases"] = {"scripts/a": "scripts/b"}
+	record["character_aliases"] = {"characters\\a.sfc": "characters\\b.sfc"}
+	var plan := _plan_for(record, _plan_build().with_script("scripts/c.json", ID_A).with_character(HERO, "characters\\c.sfc"))
+
+	_reconciles("P20 a chain", plan)
+	_check("P20 both items move", plan["moves"].size() == 2)
+	_check("P20 scripts/a and scripts/b lead to scripts/c (got %s)" % [plan["script_aliases"]],
+		plan["script_aliases"] == {"scripts/a": "scripts/c", "scripts/b": "scripts/c"})
+	_check("P20 the character keys a and b lead to c (got %s)" % [plan["character_aliases"]],
+		plan["character_aliases"] == {"characters\\a.sfc": "characters\\c.sfc", "characters\\b.sfc": "characters\\c.sfc"})
+
+
+## P21: an alias A to B, and a new script appears at A: the alias goes, a lookup of A finds the new
+## script.
+func _test_plan_p21() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/b")])
+	record["script_aliases"] = {"scripts/a": "scripts/b"}
+	var plan := _plan_for(record, _plan_build().with_script("scripts/b.json", ID_A).with_script("scripts/a.json", ID_C))
+	_reconciles("P21 a new script at an alias's path", plan)
+	_nothing_done("P21 a new script at an alias's path", plan)
+	_check("P21 the alias from scripts/a goes", plan["script_aliases"].is_empty())
+	_recorded("P21 c", plan, SCRIPT, ID_C, "scripts/a", null)
+
+	# The same when a script moves there from elsewhere: its own old path gets the only alias.
+	var moved_record := _plan_record([_script_entry(ID_A, "scripts/b"), _script_entry(ID_D, "scripts/d")])
+	moved_record["script_aliases"] = {"scripts/a": "scripts/b"}
+	var moved := _plan_for(moved_record, _plan_build().with_script("scripts/b.json", ID_A).with_script("scripts/a.json", ID_D))
+	_reconciles("P21 a script moved to an alias's path", moved)
+	_check("P21 a script moved to an alias's path: scripts/d alone leads to scripts/a (got %s)" % [moved["script_aliases"]],
+		moved["script_aliases"] == {"scripts/d": "scripts/a"})
+
+
+## P22: aliases whose target is removed go: the script at scripts/b is deleted, the character at
+## characters\b.sfc too, and the script at scripts/e is deleted while a new one takes its path,
+## which leads nowhere the alias meant.
+func _test_plan_p22() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/b"), _script_entry(ID_E, "scripts/e"),
+		_character_entry(HERO, "characters\\b.sfc")])
+	record["script_aliases"] = {"scripts/a": "scripts/b", "scripts/f": "scripts/e"}
+	record["character_aliases"] = {"characters\\a.sfc": "characters\\b.sfc"}
+	var plan := _plan_for(record, _plan_build().with_script("scripts/e.json", ID_C))
+
+	_reconciles("P22 alias targets removed", plan)
+	_check("P22 the script and the character are removed",
+		plan["removals"].size() == 2 and _lists(plan["removals"], ID_A) and _lists(plan["removals"], HERO))
+	_check("P22 e makes way for c", plan["vacate"].size() == 1 and plan["vacate"][0]["entry"]["identity"] == ID_E)
+	_check("P22 every script alias goes (got %s)" % [plan["script_aliases"]], plan["script_aliases"].is_empty())
+	_check("P22 the character alias goes", plan["character_aliases"].is_empty())
+
+
+## P23: files deleted by hand: their entries are dropped and no removal is tried. An item still in
+## the build gets a fresh entry for the file the import makes again.
+func _test_plan_p23() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var hero := _character_entry(HERO, "characters\\hero.sfc")
+	var background := _media_entry("images/bg.png", "hash-bg")
+	var plan := _plan_for(_plan_record([a, hero, background]), _plan_build().with_script("scripts/x.json", ID_A),
+		_placed([a, hero, background], PlannerScript.Location.MISSING))
+
+	_reconciles("P23 files deleted by hand", plan)
+	_nothing_done("P23 files deleted by hand", plan)
+	_check("P23 the record lists a alone", plan["new_owned"].size() == 1)
+	_recorded("P23 a, made fresh", plan, SCRIPT, ID_A, "scripts/x", null)
+	_check("P23 the hero's entry is dropped", not _lists(plan["new_owned"], HERO))
+	_check("P23 the background's entry is dropped", not _lists(plan["new_owned"], "images/bg.png"))
+
+	# A script deleted by hand that also moved in StoryFlow Editor: nothing to move, but its old path
+	# still leads to it.
+	var b := _script_entry(ID_B, "scripts/y")
+	var moved := _plan_for(_plan_record([b]), _plan_build().with_script("act1/y.json", ID_B),
+		_placed([b], PlannerScript.Location.MISSING))
+	_nothing_done("P23 deleted by hand and moved", moved)
+	_recorded("P23 deleted by hand and moved: b, made fresh", moved, SCRIPT, ID_B, "act1/y", null)
+	_check("P23 deleted by hand and moved: scripts/y leads to act1/y", moved["script_aliases"].get("scripts/y") == "act1/y")
+
+
+# =============================================================================
+# The planner: kept copies, carriers and skip reasons, as the Unreal planner's tests pin them
+# =============================================================================
+
+## KeptCopy: a file the caller kept, pending, for an item another entry carries. Here a moved
+## script's old file whose trash was refused: a is live at act1/x, its old file stays at scripts/x.
+func _test_plan_kept_copy() -> void:
+	var live := _script_entry(ID_A, "act1/x")
+	var copy := _pending(_with_file(_script_entry(ID_A, "scripts/x"), "res://plan_tests/a_old"))
+	var build = _plan_build().with_script("act1/x.json", ID_A)
+
+	# Listed after the live entry or before it, the copy is a removal: never moved, never made not
+	# pending, never a second entry for a.
+	for order in [[live, copy], [copy, live]]:
+		var what := "KeptCopy the copy listed %s" % ("after" if order[0] == live else "before")
+		var plan := _plan_for(_plan_record(order), build)
+		_reconciles(what, plan)
+		_check("%s: nothing moves" % what, plan["moves"].is_empty())
+		_check("%s: nothing vacated" % what, plan["vacate"].is_empty())
+		_check("%s: the copy is the one removal, still pending" % what, plan["removals"].size() == 1
+			and plan["removals"][0]["pending"] and plan["removals"][0]["file"] == copy["file"])
+		_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+		_recorded("%s: a" % what, plan, SCRIPT, ID_A, "act1/x", live)
+
+	# a moves back to scripts/x, where its copy sits: the copy is vacated, so a's path is clear.
+	var back := _plan_for(_plan_record([live, copy]), _plan_build().with_script("scripts/x.json", ID_A))
+	_check("KeptCopy moving back over the copy: one move", back["moves"].size() == 1)
+	_moves("KeptCopy moving back over the copy: a", back, live, "scripts/x")
+	_check("KeptCopy moving back over the copy: the copy is vacated from scripts/x", back["vacate"].size() == 1
+		and back["vacate"][0]["entry"]["file"] == copy["file"] and back["vacate"][0]["for"] == "scripts/x")
+	_check("KeptCopy moving back over the copy: nothing removed", back["removals"].is_empty())
+	_check("KeptCopy moving back over the copy: one entry for a", _count_entries(back["new_owned"], ID_A) == 1)
+	_recorded("KeptCopy moving back over the copy: a", back, SCRIPT, ID_A, "scripts/x", live)
+
+	# Every kind: the character's copy at a key the build no longer has is a removal, the media
+	# file's copy at the path its own item takes is vacated, and the media copy stays as it is while
+	# media are held.
+	var hero_live := _character_entry(HERO, "characters\\heroes\\hero.sfc")
+	var hero_copy := _pending(_with_file(_character_entry(HERO, "characters\\hero.sfc"), "res://plan_tests/hero_old"))
+	var image_live := _media_entry("images/bg.png", "hash-bg")
+	var image_copy := _pending(_with_file(_media_entry("images/bg.png", "hash-bg"), "res://plan_tests/bg_old"))
+	var record := _plan_record([hero_live, hero_copy, image_live, image_copy])
+	var what := "KeptCopy a character's and a media file's copies"
+	var full := _plan_for(record, _plan_build().with_character(HERO, "characters\\heroes\\hero.sfc") \
+		.with_media("images/bg.png", "hash-bg"))
+	_check("%s: nothing moves" % what, full["moves"].is_empty())
+	_check("%s: the hero's copy is the one removal" % what,
+		full["removals"].size() == 1 and full["removals"][0]["file"] == hero_copy["file"])
+	_check("%s: the image's copy is vacated from the image's path" % what, full["vacate"].size() == 1
+		and full["vacate"][0]["entry"]["file"] == image_copy["file"] and full["vacate"][0]["for"] == "images/bg.png")
+	_check("%s: one entry for the hero" % what, _count_entries(full["new_owned"], HERO) == 1)
+	_check("%s: one entry for the image" % what, _count_entries(full["new_owned"], "images/bg.png") == 1)
+	_recorded("%s: the hero" % what, full, CHARACTER, HERO, "characters\\heroes\\hero.sfc", hero_live)
+	_recorded("%s: the image" % what, full, MEDIA, "images/bg.png", "images/bg.png", image_live)
+
+	var data_only = _plan_build().with_character(HERO, "characters\\heroes\\hero.sfc").with_media("images/bg.png", "")
+	data_only.info["data_only"] = true
+	var held := _plan_for(record, data_only)
+	_check("KeptCopy media held: the hero's copy alone is removed",
+		held["removals"].size() == 1 and held["removals"][0]["file"] == hero_copy["file"])
+	_check("KeptCopy media held: the image's copy stays as it is",
+		held["new_owned"].any(func(entry): return entry["pending"] and entry["file"] == image_copy["file"]))
+
+
+## RestoredKeptCopies: a's move from scripts/x to act1/x left its old file kept; then a was deleted
+## while in use and kept too. Every entry for a is pending, the old file's listed first.
+func _test_plan_restored_kept_copies() -> void:
+	var old := _pending(_with_file(_script_entry(ID_A, "scripts/x"), "res://plan_tests/a_old"))
+	var last := _pending(_script_entry(ID_A, "act1/x"))
+	var record := _plan_record([old, last])
+
+	# Restored at act1/x: the entry already at a's path carries it, with no move and no vacate, though
+	# it is listed second. The other is a removal.
+	var what := "RestoredKeptCopies restored at an entry's path"
+	var plan := _plan_for(record, _plan_build().with_script("act1/x.json", ID_A))
+	_reconciles(what, plan)
+	_check("%s: nothing moves" % what, plan["moves"].is_empty())
+	_check("%s: nothing vacated" % what, plan["vacate"].is_empty())
+	_check("%s: the old file is the one removal" % what,
+		plan["removals"].size() == 1 and plan["removals"][0]["file"] == old["file"])
+	_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+	_recorded("%s: a" % what, plan, SCRIPT, ID_A, "act1/x", last)
+
+	# Restored at a path neither entry has: the first in record order carries a there, and the other
+	# is a removal.
+	what = "RestoredKeptCopies restored at a new path"
+	plan = _plan_for(record, _plan_build().with_script("act2/x.json", ID_A))
+	_reconciles(what, plan)
+	_check("%s: one move" % what, plan["moves"].size() == 1)
+	_moves("%s: the first entry" % what, plan, old, "act2/x")
+	_check("%s: nothing vacated" % what, plan["vacate"].is_empty())
+	_check("%s: the other is the one removal" % what,
+		plan["removals"].size() == 1 and plan["removals"][0]["file"] == last["file"])
+	_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+	_recorded("%s: a" % what, plan, SCRIPT, ID_A, "act2/x", old)
+
+
+## CarrierInFolder: the entry that carries an item is chosen among those whose file is still in
+## the output folder.
+func _test_plan_carrier_in_folder() -> void:
+	# The live image moved elsewhere in the folder by hand, its kept copy Inside at the image's path:
+	# the live entry carries the image and moves back, and the copy is vacated.
+	var image_live := _media_entry("images/bg.png", "hash-bg")
+	var image_copy := _pending(_with_file(_media_entry("images/bg.png", "hash-bg"), "res://plan_tests/bg_old"))
+	var what := "CarrierInFolder the live image elsewhere"
+	var plan := _plan_for(_plan_record([image_live, image_copy]), _plan_build().with_media("images/bg.png", "hash-bg"),
+		_placed([image_live], PlannerScript.Location.INSIDE_ELSEWHERE))
+	_reconciles(what, plan)
+	_check("%s: one move" % what, plan["moves"].size() == 1)
+	_moves("%s: the live image" % what, plan, image_live, "images/bg.png")
+	_check("%s: the copy is vacated from the image's path" % what, plan["vacate"].size() == 1
+		and plan["vacate"][0]["entry"]["file"] == image_copy["file"] and plan["vacate"][0]["for"] == "images/bg.png")
+	_check("%s: nothing removed" % what, plan["removals"].is_empty())
+	_check("%s: one entry for the image" % what, _count_entries(plan["new_owned"], "images/bg.png") == 1)
+	_recorded("%s: the image" % what, plan, MEDIA, "images/bg.png", "images/bg.png", image_live)
+
+	# a's live file at act1/x, and the old file kept at scripts/x when its trash was refused.
+	var live := _script_entry(ID_A, "act1/x")
+	var copy := _pending(_with_file(_script_entry(ID_A, "scripts/x"), "res://plan_tests/a_old"))
+	var record := _plan_record([live, copy])
+	var at_live_path = _plan_build().with_script("act1/x.json", ID_A)
+
+	# The live file deleted by hand and a moved back to scripts/x: the copy, Inside at that path,
+	# carries a with no move, instead of being vacated beside a fresh file.
+	what = "CarrierInFolder the live file deleted by hand"
+	plan = _plan_for(record, _plan_build().with_script("scripts/x.json", ID_A), _placed([live], PlannerScript.Location.MISSING))
+	_reconciles(what, plan)
+	_nothing_done(what, plan)
+	_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+	_recorded("%s: a, on the copy" % what, plan, SCRIPT, ID_A, "scripts/x", copy)
+
+	# The live file moved out of the output folder by hand: it is released, and the copy carries a,
+	# moved to a's path.
+	what = "CarrierInFolder the live file moved out"
+	plan = _plan_for(record, at_live_path, _placed([live], PlannerScript.Location.OUTSIDE))
+	_reconciles(what, plan)
+	_check("%s: the live file is the one release" % what,
+		plan["releases"].size() == 1 and plan["releases"][0]["file"] == live["file"])
+	_check("%s: one move" % what, plan["moves"].size() == 1)
+	_moves("%s: the copy" % what, plan, copy, "act1/x")
+	_check("%s: nothing vacated" % what, plan["vacate"].is_empty())
+	_check("%s: nothing removed" % what, plan["removals"].is_empty())
+	_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+	_recorded("%s: a, on the copy" % what, plan, SCRIPT, ID_A, "act1/x", copy)
+
+	# No file of a left in the folder: as before, each entry is released or dropped, and a gets a
+	# fresh entry.
+	what = "CarrierInFolder no file left in the folder"
+	var locations := _placed([live], PlannerScript.Location.OUTSIDE)
+	_place(locations, copy, PlannerScript.Location.MISSING)
+	plan = _plan_for(record, at_live_path, locations)
+	_reconciles(what, plan)
+	_check("%s: nothing moves" % what, plan["moves"].is_empty())
+	_check("%s: nothing vacated" % what, plan["vacate"].is_empty())
+	_check("%s: nothing removed" % what, plan["removals"].is_empty())
+	_check("%s: the live file is the one release" % what,
+		plan["releases"].size() == 1 and plan["releases"][0]["file"] == live["file"])
+	_check("%s: one entry for a" % what, _count_entries(plan["new_owned"], ID_A) == 1)
+	_recorded("%s: a, made fresh" % what, plan, SCRIPT, ID_A, "act1/x", null)
+
+	# Each entry's location is asked once, though the carrier and the plan both use it.
+	var asked := [0]
+	PlannerScript.plan(record, at_live_path.info, _counting_inside(asked), at_live_path.media_hashes)
+	_check("CarrierInFolder each entry's location is asked once (asked %d)" % asked[0], asked[0] == 2)
+
+
+## Skip.NoManifest: checked first.
+func _test_plan_skip_no_manifest() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x")])
+
+	# A build with no project id that every later check would refuse too.
+	var everything = _plan_build().with_script("../x.json", "not-an-id")
+	everything.info["project_id"] = ""
+	everything.info["modified"] = "2026-01-01T00:00:00.000Z"
+	_skipped("Skip.NoManifest every reason at once", _plan_for(record, everything), record, PlannerScript.SKIP_NO_MANIFEST)
+
+	# A project id and a contents list are all it takes.
+	var plan := _plan_for(record, _plan_build().with_script("scripts/x.json", ID_A))
+	_reconciles("Skip.NoManifest a project id and contents", plan)
+	_recorded("Skip.NoManifest a", plan, SCRIPT, ID_A, "scripts/x", record["owned_files"][0])
+
+
+## Skip.InvalidIds: a script entry with a bad id would match no entry and read as a deleted script,
+## so the whole build is refused.
+func _test_plan_skip_invalid_ids() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _script_entry(ID_B, "scripts/y")])
+	for bad in [["no id", ""], ["an uppercase id", "B".repeat(32)], ["a 31-character id", "b".repeat(31)],
+			["a 33-character id", "b".repeat(33)], ["an id with a letter past f", "g" + "b".repeat(31)],
+			["a dashed id", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"]]:
+		var build = _plan_build().with_script("scripts/x.json", ID_A).with_script("scripts/y.json", bad[1])
+		_skipped("Skip.InvalidIds %s" % bad[0], _plan_for(record, build), record, PlannerScript.SKIP_INVALID_IDS)
+
+	var shared := _plan_for(record, _plan_build().with_script("scripts/x.json", ID_A).with_script("scripts/y.json", ID_A))
+	_skipped("Skip.InvalidIds two scripts sharing an id", shared, record, PlannerScript.SKIP_INVALID_IDS)
+	_check("Skip.InvalidIds the reason is invalidIds", shared["skip"] == "invalidIds")
+
+	# Checked before the paths and the export time.
+	var later = _plan_build().with_script("../x.json", "not-an-id")
+	later.info["modified"] = "2026-01-01T00:00:00.000Z"
+	_skipped("Skip.InvalidIds a bad id, a path outside and an older build", _plan_for(record, later), record,
+		PlannerScript.SKIP_INVALID_IDS)
+
+	_reconciles("Skip.InvalidIds valid ids",
+		_plan_for(record, _plan_build().with_script("scripts/x.json", ID_A).with_script("scripts/y.json", ID_B)))
+
+
+## Skip.PathOutsideBuild: a contents path outside the build is never read or hashed, so the whole
+## build is refused. Godot's own schemes are outside too, as the launch filter has them.
+func _test_plan_skip_path_outside_build() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _media_entry("images/bg.png", "hash-bg")])
+	for row in [
+		["a rooted script path", "/scripts/x.json", "images/bg.png"],
+		["a rooted script path with a backslash", "\\scripts\\x.json", "images/bg.png"],
+		["a script path on a drive", "C:/scripts/x.json", "images/bg.png"],
+		["a script path on a share", "\\\\server\\share\\x.json", "images/bg.png"],
+		["a script path climbing out", "../x.json", "images/bg.png"],
+		["a script path climbing out with a backslash", "..\\x.json", "images/bg.png"],
+		["a script path climbing out further down", "scripts/../../x.json", "images/bg.png"],
+		["a script path under res://", "res://scripts/x.json", "images/bg.png"],
+		["a script path under user://", "user://scripts/x.json", "images/bg.png"],
+		["a rooted media path", "scripts/x.json", "/images/bg.png"],
+		["a media path on a drive", "scripts/x.json", "D:\\images\\bg.png"],
+		["a media path climbing out", "scripts/x.json", "../images/bg.png"],
+		["a media path climbing out further down", "scripts/x.json", "images/./../../bg.png"],
+		["a media path under res://", "scripts/x.json", "res://images/bg.png"],
+	]:
+		var plan := _plan_for(record, _plan_build().with_script(row[1], ID_A).with_media(row[2], "hash-bg"))
+		_skipped("Skip.PathOutsideBuild %s" % row[0], plan, record, PlannerScript.SKIP_PATH_OUTSIDE_BUILD)
+		_check("Skip.PathOutsideBuild %s: the reason is pathOutsideBuild" % row[0], plan["skip"] == "pathOutsideBuild")
+
+	# Checked before the export time.
+	var older = _plan_build().with_script("../x.json", ID_A)
+	older.info["modified"] = "2026-01-01T00:00:00.000Z"
+	_skipped("Skip.PathOutsideBuild a path outside and an older build", _plan_for(record, older), record,
+		PlannerScript.SKIP_PATH_OUTSIDE_BUILD)
+
+	# ".." that stays inside the build reconciles.
+	_reconciles("Skip.PathOutsideBuild paths that stay inside", _plan_for(record,
+		_plan_build().with_script("scripts/../x.json", ID_A).with_media("images/./more/../bg.png", "hash-bg")))
+
+
+## Skip.OlderBuild: older than the last export reconciled, as ISO 8601 UTC times sort as text.
+func _test_plan_skip_older_build() -> void:
+	var record := _plan_record([_script_entry(ID_A, "scripts/x")])
+	for row in [["a millisecond older", "2026-11-17T08:59:59.999Z", true], ["a year older", "2025-11-17T09:00:00.000Z", true],
+			["no export time", "", true], ["the same export", LAST_EXPORT, false],
+			["a millisecond newer", "2026-11-17T09:00:00.001Z", false]]:
+		var build = _plan_build().with_script("scripts/x.json", ID_A)
+		build.info["modified"] = row[1]
+		var plan := _plan_for(record, build)
+		if row[2]:
+			_skipped("Skip.OlderBuild %s" % row[0], plan, record, PlannerScript.SKIP_OLDER_BUILD)
+		else:
+			_reconciles("Skip.OlderBuild %s" % row[0], plan)
+
+	# Checked before the project: an older build of another project switches nothing.
+	var other_project = _plan_build()
+	other_project.info["project_id"] = OTHER_PROJECT_ID
+	other_project.info["modified"] = "2026-01-01T00:00:00.000Z"
+	_skipped("Skip.OlderBuild an older build of another project", _plan_for(record, other_project), record,
+		PlannerScript.SKIP_OLDER_BUILD)
+
+	# A record never reconciled has no time to be older than.
+	record["last_reconciled_export"] = ""
+	var early = _plan_build().with_script("scripts/x.json", ID_A)
+	early.info["modified"] = "2020-01-01T00:00:00.000Z"
+	_reconciles("Skip.OlderBuild a record never reconciled", _plan_for(record, early))
+
+
+## What GDScript adds, as the Unity planner's tests add for C#: the record and the build are
+## references, so planning must leave them as they were and the plan must share nothing with them,
+## as the cleanup changes the plan's entries. The build's characters and Data Assets come in id
+## order, whatever order the build holds them in.
+func _test_plan_is_pure_and_deterministic() -> void:
+	var hero := _character_entry(HERO, "characters\\hero.sfc")
+	var record := _plan_record([_script_entry(ID_A, "scripts/x"), _script_entry(ID_B, "scripts/y"),
+		_script_entry(ID_C, "scripts/z"), _pending(_with_file(_script_entry(ID_A, "scripts/w"), "res://plan_tests/a_old")),
+		hero, _media_entry("images/old.png", "hash-bg")])
+	record["script_aliases"] = {"scripts/v": "scripts/x"}
+	record["character_aliases"] = {"characters\\old.sfc": "characters\\hero.sfc"}
+	var build = _plan_build().with_script("act1/x.json", ID_A).with_script("scripts/z.json", ID_D) \
+		.with_character(HERO, "characters\\hero.sfc").with_media("images/bg.png", "hash-bg")
+	var record_before := record.duplicate(true)
+	var build_before: Dictionary = build.info.duplicate(true)
+
+	var plan := _plan_for(record, build, _placed([hero], PlannerScript.Location.OUTSIDE))
+	_check("Pure the plan moves, vacates, removes, releases and aliases (got %d %d %d %d %d %d)" % [plan["moves"].size(),
+		plan["vacate"].size(), plan["removals"].size(), plan["releases"].size(), plan["script_aliases"].size(),
+		plan["character_aliases"].size()], plan["moves"].size() == 2 and plan["vacate"].size() == 1
+		and plan["removals"].size() == 2 and plan["releases"].size() == 1 and plan["script_aliases"].size() == 3
+		and plan["character_aliases"].size() == 1)
+	_check("Pure planning leaves the record as it was", record == record_before)
+	_check("Pure planning leaves the build as it was", build.info == build_before)
+	_change_everything(plan)
+	_check("Pure changing the plan leaves the record as it was", record == record_before)
+
+	# A skipped plan gives back copies of the record's entries and aliases.
+	var older = _plan_build().with_script("act1/x.json", ID_A)
+	older.info["modified"] = "2026-01-01T00:00:00.000Z"
+	var skipped := _plan_for(record, older)
+	_check("Pure the older build is skipped", skipped["skip"] == PlannerScript.SKIP_OLDER_BUILD)
+	_change_everything(skipped)
+	_check("Pure changing a skipped plan leaves the record as it was", record == record_before)
+
+	# The same build read in another order plans the same, characters and Data Assets in id order.
+	var forward = _plan_build().with_character("da_elder0002", "characters\\elder.sfc") \
+		.with_character(HERO, "characters\\hero.sfc").with_data_asset(SWORD).with_data_asset(BLADE)
+	var backward = _plan_build().with_character(HERO, "characters\\hero.sfc") \
+		.with_character("da_elder0002", "characters\\elder.sfc").with_data_asset(BLADE).with_data_asset(SWORD)
+	var forward_owned: Array = _plan_for({}, forward)["new_owned"]
+	_check("Pure the same build read in another order gives the same record",
+		forward_owned == _plan_for({}, backward)["new_owned"])
+	_check("Pure characters and Data Assets come in id order (got %s)" % [_identities(forward_owned)],
+		_identities(forward_owned) == ["da_elder0002", HERO, BLADE, SWORD])
+
+
+## The record is a file people can edit, merge or break. The planner reads a damaged one without
+## failing: an entry that is not an object or of no kind it knows is left out, never removed, a field
+## that is not text reads as empty, and an alias that is not text is dropped.
+func _test_plan_reads_a_damaged_record() -> void:
+	var a := _script_entry(ID_A, "scripts/x")
+	var record := {
+		"project_id": PROJECT_ID,
+		"last_reconciled_export": 5,
+		"owned_files": [a, "not an entry", 7, {"kind": "sound", "identity": "x", "source_path": "x", "file": "res://x"},
+			{"kind": "media", "identity": "images/bg.png", "source_path": "images/bg.png", "file": 3,
+				"content_hash": null, "pending": "yes"}],
+		"script_aliases": {"scripts/old": "scripts/x", "scripts/odd": 4},
+		"character_aliases": "none",
+	}
+	var build = _plan_build().with_script("scripts/x.json", ID_A).with_media("images/bg.png", "hash-bg")
+	build.info["modified"] = "2020-01-01T00:00:00.000Z"
+	var plan := _plan_for(record, build)
+
+	_reconciles("Damaged an export time that is not text reads as none, so the build is not older", plan)
+	_nothing_done("Damaged", plan)
+	_check("Damaged the record lists a and the image alone (got %s)" % [_identities(plan["new_owned"])],
+		_identities(plan["new_owned"]) == [ID_A, "images/bg.png"])
+	_recorded("Damaged a", plan, SCRIPT, ID_A, "scripts/x", a)
+	_recorded("Damaged the image, whose file is not text", plan, MEDIA, "images/bg.png", "images/bg.png", null)
+	_check("Damaged the alias that is text stays, the other goes (got %s)" % [plan["script_aliases"]],
+		plan["script_aliases"] == {"scripts/old": "scripts/x"})
+	_check("Damaged character aliases that are not a map read as none", plan["character_aliases"].is_empty())
 
 
 # =============================================================================
@@ -513,6 +1471,553 @@ func _test_first_sync_with_an_error_still_loads() -> void:
 
 
 # =============================================================================
+# The cleanup after each import
+# =============================================================================
+
+## R1: StoryFlow Editor deleted a script and an image. Their files go to the trash, the image's
+## .import with it, and leave the record; what the build still has stays.
+func _test_deleted_files_go_to_the_trash() -> void:
+	var build := _temp("r1/build")
+	var out := _temp("r1/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/bg.png", "images/old.png"])
+	_reconciled_sync(build, out)
+	# Godot's .import beside the image's copy
+	_write_text(out.path_join("images/old.png.import"), "[remap]\n\nimporter=\"texture\"\n")
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	var gone := [out.path_join("scripts/old.json"), out.path_join("images/old.png"), out.path_join("images/old.png.import")]
+	_check("R1 the deleted script, the deleted image and its .import go to the trash (got %s)" % [_trashed],
+		_sorted(_trashed) == _sorted(gone.map(_global)))
+	_check("R1 they are gone from the output", not gone.any(func(file): return FileAccess.file_exists(file)))
+	_check("R1 what the build still has stays",
+		FileAccess.file_exists(out.path_join("scripts/main.json")) and FileAccess.file_exists(out.path_join("images/bg.png")))
+	var removed: Array = report.get("removed", [])
+	_check("R1 the report lists both removals with why (got %s)" % [removed], removed.size() == 2
+		and removed.any(func(line): return line.contains(gone[0]) and line.contains("deleted in StoryFlow Editor"))
+		and removed.any(func(line): return line.contains(gone[1]) and line.contains("deleted in StoryFlow Editor")))
+	_check("R1 nothing else is reported (got %s)" % [report],
+		report.get("kept") == [] and report.get("released") == [] and report.get("moved") == []
+		and report.get("aliased") == [] and report.get("not_reconciled") == "" and report.get("leftovers") == 0)
+	var owned := _owned_files(out)
+	_check("R1 the record lists what the build still has, at its files (got %s)" % [owned],
+		_identities(owned) == [MAIN_ID, "images/bg.png"]
+		and _find_entry(owned, MAIN_ID)["file"] == out.path_join("scripts/main.json")
+		and _find_entry(owned, "images/bg.png")["file"] == out.path_join("images/bg.png"))
+	var meta := _read_meta(out)
+	_check("R1 the record names the project, the export and its version",
+		meta.get("project_id") == PROJECT_ID and meta.get("last_reconciled_export") == EXPORTED_AT
+		and int(meta.get("record_version", 0)) == 1)
+
+
+## R2: a file the trash refuses stays where it is, is listed as kept with why, and goes back in the
+## record pending; the next sync tries again.
+func _test_a_refused_trash_keeps_the_file() -> void:
+	var build := _temp("r2/build")
+	var out := _temp("r2/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	var old_file := out.path_join("scripts/old.json")
+	_trash_refuses = [_global(old_file)]
+	var report := _reconciled_sync(build, out)
+	_trash_refuses = []
+	_check("R2 the file the trash refused stays", FileAccess.file_exists(old_file))
+	var kept: Array = report.get("kept", [])
+	_check("R2 it is listed as kept, saying the trash refused it (got %s)" % [kept],
+		kept.size() == 1 and kept[0].contains(old_file) and kept[0].contains("trash"))
+	_check("R2 nothing is listed as removed", report.get("removed", []).is_empty())
+	var entry = _find_entry(_owned_files(out), OLD_ID)
+	_check("R2 the record keeps it pending at its file (got %s)" % [entry],
+		entry != null and entry["pending"] == true and entry["file"] == old_file)
+
+	# The next sync, with the trash working again
+	_trashed.clear()
+	report = _reconciled_sync(build, out)
+	_check("R2 the next sync takes it to the trash (got %s)" % [_trashed],
+		_trashed == [_global(old_file)] and not FileAccess.file_exists(old_file))
+	_check("R2 and drops it from the record", not _lists(_owned_files(out), OLD_ID))
+
+
+## R3: copies are flattened to their file name, so two media paths can share one. A copy a current
+## media path still flattens to is never removed, whichever item the record kept it for, and a
+## medium renamed with its content kept is the same file when both paths flatten to one copy.
+func _test_current_flattened_copies_are_never_removed() -> void:
+	var build := _temp("r3/build")
+	var out := _temp("r3/out")
+	var copy := out.path_join("images/bg.png")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/a/bg.png"])
+	_reconciled_sync(build, out)
+
+	# images/a/bg.png deleted and another image added at images/b/bg.png: one copy for both
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/b/bg.png"])
+	_write_png(build.path_join("images/b/bg.png"), Color(0.9, 0.1, 0.1))
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R3 the copy the new path flattens to is not removed (trashed %s)" % [_trashed],
+		_trashed.is_empty() and FileAccess.file_exists(copy))
+	_check("R3 it holds the new image", FileAccess.get_md5(copy) == FileAccess.get_md5(build.path_join("images/b/bg.png")))
+	_check("R3 nothing is reported removed or kept (got %s)" % [report],
+		report.get("removed") == [] and report.get("kept") == [])
+	var owned := _owned_files(out)
+	_check("R3 the record gives the copy to the new path alone (got %s)" % [owned],
+		_identities(owned) == [MAIN_ID, "images/b/bg.png"] and _find_entry(owned, "images/b/bg.png")["file"] == copy)
+
+	# Renamed with its content kept: images/b/bg.png becomes images/c/bg.png, the same copy
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/c/bg.png"])
+	_write_png(build.path_join("images/c/bg.png"), Color(0.9, 0.1, 0.1))
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R3 a renamed medium flattening to the same copy keeps it (trashed %s)" % [_trashed],
+		_trashed.is_empty() and FileAccess.file_exists(copy))
+	var renamed = _find_entry(_owned_files(out), "images/c/bg.png")
+	_check("R3 the record follows the rename (got %s)" % [renamed], renamed != null and renamed["file"] == copy
+		and renamed["content_hash"] == FileAccess.get_md5(copy) and not _lists(_owned_files(out), "images/b/bg.png"))
+
+
+## R4: a scene or resource of the project naming a copy by its res:// path or by its uid keeps it,
+## pending, and the report names what uses it. Scripts are found by path strings, which aliases
+## and the launch filter handle, so a scene naming a deleted script's file keeps nothing.
+func _test_scenes_naming_a_copy_keep_it() -> void:
+	var folder := _inside("r4")
+	var build := folder.path_join("build")
+	var out := folder.path_join("out")
+	var used := out.path_join("images/used.png")
+	var by_uid := out.path_join("images/by_uid.png")
+	var free := out.path_join("images/free.png")
+	var old_script := out.path_join("scripts/old.json")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID},
+		["images/used.png", "images/by_uid.png", "images/free.png"])
+	_reconciled_sync(build, out)
+	_write_text(by_uid + ".import", "[remap]\n\nimporter=\"texture\"\nuid=\"uid://sfreconciler4\"\n")
+	var level := folder.path_join("levels/level.tscn")
+	_write_text(level, "[gd_scene load_steps=3 format=3]\n\n"
+		+ "[ext_resource type=\"Texture2D\" path=\"%s\" id=\"1_used\"]\n" % used
+		+ "[ext_resource type=\"JSON\" path=\"%s\" id=\"2_old\"]\n\n" % old_script
+		+ "[node name=\"Level\" type=\"Node2D\"]\n")
+	var theme := folder.path_join("levels/theme.tres")
+	_write_text(theme, "[gd_resource type=\"Theme\" load_steps=2 format=3]\n\n"
+		+ "[ext_resource type=\"Texture2D\" uid=\"uid://sfreconciler4\" path=\"res://moved_by_hand.png\" id=\"1_icon\"]\n\n"
+		+ "[resource]\n")
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R4 the copy nothing names goes, and the script a scene names too (got %s)" % [_trashed],
+		_sorted(_trashed) == _sorted([_global(free), _global(old_script)]))
+	_check("R4 the copy a scene names by its path stays", FileAccess.file_exists(used))
+	_check("R4 the copy a resource names by its uid stays", FileAccess.file_exists(by_uid) and FileAccess.file_exists(by_uid + ".import"))
+	var kept: Array = report.get("kept", [])
+	_check("R4 each is listed with what uses it (got %s)" % [kept], kept.size() == 2
+		and kept.any(func(line): return line.contains(used) and line.contains(level))
+		and kept.any(func(line): return line.contains(by_uid) and line.contains(theme)))
+	var owned := _owned_files(out)
+	_check("R4 both stay in the record, pending (got %s)" % [owned],
+		_pending_at(owned, used) and _pending_at(owned, by_uid) and not _lists(owned, OLD_ID)
+		and not _lists(owned, "images/free.png"))
+
+
+## R5: each folder the removals emptied goes, bottom-up, and so does any folder above it they
+## emptied. A folder still holding a file stays, and so does the output root.
+func _test_emptied_folders_are_pruned() -> void:
+	var build := _temp("r5/build")
+	var out := _temp("r5/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "act1/chapter1/a.json": ID_A, "act1/chapter1/b.json": ID_B,
+		"act2/c.json": ID_C})
+	_reconciled_sync(build, out)
+	_write_text(out.path_join("act2/notes.txt"), "the user's own")
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_reconciled_sync(build, out)
+	_check("R5 a folder the removals emptied goes", not DirAccess.dir_exists_absolute(out.path_join("act1/chapter1")))
+	_check("R5 and so does the folder above it they emptied", not DirAccess.dir_exists_absolute(out.path_join("act1")))
+	_check("R5 a folder still holding a file stays",
+		DirAccess.dir_exists_absolute(out.path_join("act2")) and FileAccess.file_exists(out.path_join("act2/notes.txt")))
+	_check("R5 the output root stays", DirAccess.dir_exists_absolute(out))
+
+	# The output root is never pruned, not even when it is empty
+	var empty_root := _temp("r5/empty_root")
+	ReconcileScript._prune([empty_root], empty_root)
+	_check("R5 an empty output root is never pruned", DirAccess.dir_exists_absolute(empty_root))
+
+
+## R6: a build imported in place, which every launch does and so does a dock import of the output
+## folder itself, reconciles nothing, however the two folders are spelled.
+func _test_nothing_runs_in_the_build_folder() -> void:
+	var build := _temp("r6/build")
+	var out := _inside("r6/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	# The output's project.json no longer lists old.json, as if old had been deleted
+	var project_file := out.path_join("project.json")
+	var project_json: Dictionary = JSON.parse_string(_read_text(project_file))
+	project_json["contents"]["scripts"] = [{"path": "scripts/main.json", "id": MAIN_ID}]
+	_write_text(project_file, JSON.stringify(project_json, "\t"))
+	var meta_before := _read_text(out.path_join(META_NAME))
+
+	var spellings := [out, out + "/", out.path_join("scripts/.."), _global(out), _global(out) + "/"]
+	if _case_insensitive(out):
+		spellings.append(_global(out).to_upper())
+	for spelling in spellings:
+		_trashed.clear()
+		var importer := ImporterScript.new()
+		var project = importer.import_project(out, out)
+		var report: Dictionary = ReconcileScript.new().after_import(importer, project, spelling, out)
+		_check("R6 build folder %s: nothing goes to the trash (got %s)" % [spelling, _trashed], _trashed.is_empty())
+		_check("R6 build folder %s: the record's deleted script stays" % spelling, FileAccess.file_exists(out.path_join("scripts/old.json")))
+		_check("R6 build folder %s: the metadata stays as it was" % spelling, _read_text(out.path_join(META_NAME)) == meta_before)
+		_check("R6 build folder %s: the report says nothing (got %s)" % [spelling, report], _says_nothing(report))
+
+
+## R7: the record keeps each file as its sync spelled it, and the output folder can be spelled
+## another way at a later sync. Paths are compared after globalize_path, simplify_path and case
+## folding, so a file the record spells differently is still the same file: inside the output
+## folder, and protected while a current item has it.
+func _test_paths_compare_canonically() -> void:
+	var build := _temp("r7/build")
+	var out := _inside("r7/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, _global(out) + "/./")
+	_check("R7 a file recorded under res:// is in the output folder spelled as an absolute path (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/old.json"))])
+	_check("R7 so it is not released (got %s)" % [report.get("released")], report.get("released") == [])
+
+	# On a file system that ignores case, a folder spelled in capitals is the same folder. Outside the
+	# Godot project, so Godot does not warn about the spelling it is opened by.
+	var capitals := _temp("r7/CaseOut")
+	if not _case_insensitive(capitals):
+		return
+	var case_build := _temp("r7/case_build")
+	var lower := capitals.get_base_dir().path_join("caseout")
+	_export(case_build, {"scripts/main.json": MAIN_ID}, ["images/a/bg.png"])
+	_reconciled_sync(case_build, capitals)
+	_export(case_build, {"scripts/main.json": MAIN_ID}, ["images/b/bg.png"])
+	_write_png(case_build.path_join("images/b/bg.png"), Color(0.9, 0.1, 0.1))
+	_trashed.clear()
+	_reconciled_sync(case_build, lower)
+	_check("R7 the copy the record spells in capitals is the current copy, so it stays (trashed %s)" % [_trashed],
+		_trashed.is_empty() and FileAccess.file_exists(lower.path_join("images/bg.png")))
+
+
+## R8: an image used in place is StoryFlow Editor's own file in its content folder. It is never
+## recorded, and a sync never removes it, not even when a record names it or the image leaves the
+## build. Here the output folder holds StoryFlow Editor's project, so the original is inside it.
+func _test_in_place_images_are_never_touched() -> void:
+	var out := _inside("r8")
+	var build := out.path_join("sf/build")
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/hero.png", "images/copied.png"])
+	var original := out.path_join("sf/content/images/hero.png")
+	DirAccess.make_dir_recursive_absolute(original.get_base_dir())
+	DirAccess.copy_absolute(build.path_join("images/hero.png"), original)
+	_reconciled_sync(build, out)
+	_check("R8 [setup] the image is used in place", _read_meta(out).get("in_place_images") == {"images/hero.png": original})
+	_check("R8 [setup] and not recorded", not _lists(_owned_files(out), "images/hero.png"))
+
+	# A record naming the original, as a hand edit could leave one: still used in place, it stays
+	_name_in_record(out, original)
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R8 an image still used in place stays (trashed %s)" % [_trashed], _trashed.is_empty() and FileAccess.file_exists(original))
+	_check("R8 and the record does not keep it", not _lists(_owned_files(out), "images/hero.png"))
+
+	# Deleted from the build, with the record naming the original again
+	_name_in_record(out, original)
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/copied.png"])
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R8 an image gone from the build stays in its content folder (trashed %s)" % [_trashed],
+		_trashed.is_empty() and FileAccess.file_exists(original))
+	_check("R8 nothing is reported about it (got %s)" % [report],
+		report.get("removed") == [] and report.get("kept") == [] and report.get("released") == [])
+	_check("R8 and the record drops it", not _lists(_owned_files(out), "images/hero.png"))
+
+	# Nor anything else in the content folder, even a file no sync ever used in place
+	var sketch := out.path_join("sf/content/images/sketch.png")
+	_write_png(sketch, Color(0.3, 0.3, 0.3))
+	var meta := _read_meta(out)
+	meta["owned_files"].append({"kind": "media", "identity": "images/sketch.png", "source_path": "images/sketch.png",
+		"file": sketch, "content_hash": FileAccess.get_md5(sketch), "pending": false})
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R8 a file of the content folder no sync used in place stays (trashed %s)" % [_trashed],
+		_trashed.is_empty() and FileAccess.file_exists(sketch))
+	_check("R8 and the record drops it too", not _lists(_owned_files(out), "images/sketch.png"))
+
+
+## R9: a build from an older StoryFlow Editor lists no contents, so nothing tells what left it: the
+## import goes on as before and nothing else changes. The dock says once in an editor session that a
+## newer StoryFlow Editor enables cleanup, through either way in. The real dock is driven.
+func _test_build_without_contents_changes_nothing() -> void:
+	var folder := _temp("r9")
+	var build := folder.path_join("build")
+	var out := _temp("r9/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	var record := _record_of(_read_meta(out))
+	_export(build, {"scripts/main.json": ""}, [], false)
+	# A fresh editor session
+	ReconcileScript._older_editor_noted = false
+	_with_dock(_check_the_older_editor_note.bind(folder, build, out, record))
+
+
+func _check_the_older_editor_note(dock, folder: String, build: String, out: String, record: Dictionary) -> void:
+	dock._output_path_edit.text = out
+	dock._project_path_edit.text = build
+	_trashed.clear()
+	dock._on_import_pressed()
+	var first: String = dock._report_label.text
+	_check("R9 the dock says a newer StoryFlow Editor enables cleanup (got %s)" % first,
+		first.contains("newer StoryFlow Editor") and first.contains("cleanup"))
+	_check("R9 nothing goes to the trash", _trashed.is_empty())
+	_check("R9 the deleted script's file stays", FileAccess.file_exists(out.path_join("scripts/old.json")))
+	_check("R9 the record stays as it was", _record_of(_read_meta(out)) == record)
+
+	dock._on_import_pressed()
+	_check("R9 the dock says it once (got %s)" % dock._report_label.text, dock._report_label.text.is_empty())
+	# And not again through Live Sync. Nothing listens on port 1, and nothing polls the socket.
+	dock._sync_port_edit.value = 1
+	dock._on_connect_pressed()
+	dock._ws_sync._handle_project_updated({"payload": {"projectPath": folder}})
+	_check("R9 nor again after a Live Sync (got %s)" % dock._report_label.text, dock._report_label.text.is_empty())
+	_check("R9 and still nothing goes to the trash", _trashed.is_empty())
+	_check("R9 and the record still stays as it was", _record_of(_read_meta(out)) == record)
+
+
+## R10 (Review Focus 5): the output folder can hold far more than syncs wrote: StoryFlow Editor's
+## project and its content folder, the user's own scenes, images and files named like sync output.
+## Only files the record lists are ever touched, with their .import.
+func _test_only_recorded_files_are_touched() -> void:
+	var game := _inside("r10/game")
+	var build := game.path_join("sf/build")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/hero.png", "images/old.png"])
+	var original := game.path_join("sf/content/images/hero.png")
+	DirAccess.make_dir_recursive_absolute(original.get_base_dir())
+	DirAccess.copy_absolute(build.path_join("images/hero.png"), original)
+	var users_own := [original, game.path_join("sf/content/scripts/old.sfe"), game.path_join("scripts/user.json"),
+		game.path_join("scripts/stale.json"), game.path_join("levels/level.tscn"), game.path_join("images/user.png")]
+	_write_text(users_own[1], "{}")
+	_write_text(users_own[2], JSON.stringify(_script_json("")))
+	_write_text(users_own[3], JSON.stringify(_script_json(INTRO_ID)))
+	_write_text(users_own[4], "[gd_scene format=3]\n\n[node name=\"Level\" type=\"Node2D\"]\n")
+	_write_png(users_own[5], Color(0.1, 0.9, 0.1))
+	_reconciled_sync(build, game)
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/hero.png"])
+	_trashed.clear()
+	_reconciled_sync(build, game)
+	_check("R10 only the recorded files of deleted items go to the trash (got %s)" % [_trashed],
+		_sorted(_trashed) == _sorted([_global(game.path_join("scripts/old.json")), _global(game.path_join("images/old.png"))]))
+	for file in users_own:
+		_check("R10 %s stays" % file, FileAccess.file_exists(file))
+	_check("R10 StoryFlow Editor's build stays", FileAccess.file_exists(build.path_join("project.json")))
+
+	# The output set to res:// itself puts everything in the project inside it, so only the record
+	# decides what is touched, and a recorded file outside the project is released. A whole sync there
+	# would write into this repository, so the rule is checked on its own.
+	_check("R10 with the output set to res://, a file in the project is inside it",
+		ReconcileScript._is_inside(game.path_join("scripts/old.json"), "res://"))
+	_check("R10 with the output set to res://, a file elsewhere is not",
+		not ReconcileScript._is_inside(_temp("r10").path_join("old.json"), "res://"))
+	_check("R10 with the output set to res://, res:// itself is not inside it, so it is never pruned",
+		not ReconcileScript._is_inside("res://", "res://") and not ReconcileScript._is_inside(_global("res://"), "res://"))
+
+
+## R11: an import with errors reconciles nothing: no file goes, the record stays as the importer
+## kept it, and the report says the import had errors.
+func _test_import_with_errors_reconciles_nothing() -> void:
+	var build := _temp("r11/build")
+	var out := _temp("r11/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/bg.png"])
+	_reconciled_sync(build, out)
+	var record := _record_of(_read_meta(out))
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png", "art/other.png"])
+	# A folder where one media copy goes, so it can't be written
+	DirAccess.make_dir_recursive_absolute(out.path_join("images/other.png"))
+	var importer := ImporterScript.new()
+	var project = importer.import_project(build, out)
+	_check("R11 [setup] the import has one error (got %d)" % importer.get_error_count(), importer.get_error_count() == 1)
+	_trashed.clear()
+	var report: Dictionary = ReconcileScript.new().after_import(importer, project, build, out)
+	_check("R11 nothing goes to the trash", _trashed.is_empty() and FileAccess.file_exists(out.path_join("scripts/old.json")))
+	_check("R11 the record stays as it was", _record_of(_read_meta(out)) == record)
+	_check("R11 the report says the import had errors (got %s)" % report.get("not_reconciled"),
+		str(report.get("not_reconciled")).contains("errors"))
+
+
+## R12: builds the planner skips (one older than the last reconciled, one with a repeated id) and
+## one that lacks a script its contents list reconcile nothing, keep the record exactly as the last
+## reconciled sync wrote it although the importer rewrote it, and say why.
+func _test_skipped_builds_keep_the_record() -> void:
+	var build := _temp("r12/build")
+	var out := _temp("r12/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	var record := _record_of(_read_meta(out))
+
+	var older := {"metadata": {"title": "ReconcileTest", "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z"}}
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, older)
+	_check_not_reconciled("R12 an older build", build, out, record, "older")
+
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/twin.json": MAIN_ID})
+	_check_not_reconciled("R12 a build with a repeated id", build, out, record, "repeated id")
+
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/next.json": INTRO_ID})
+	DirAccess.remove_absolute(build.path_join("scripts/next.json"))
+	_check_not_reconciled("R12 a build that lacks a listed script", build, out, record, "scripts/next.json")
+
+
+func _check_not_reconciled(what: String, build: String, out: String, record: Dictionary, why: String) -> void:
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("%s removes nothing (got %s)" % [what, _trashed],
+		_trashed.is_empty() and FileAccess.file_exists(out.path_join("scripts/old.json")))
+	_check("%s keeps the record exactly" % what, JSON.stringify(_record_of(_read_meta(out))) == JSON.stringify(record))
+	_check("%s says why (got %s)" % [what, report.get("not_reconciled")], str(report.get("not_reconciled")).contains(why))
+
+
+## R13: Godot moves nothing. A script moved in StoryFlow Editor is written at its new path by the
+## import, its old file goes and its old path leads to the new one. A character is data inside
+## characters.json, with no file of its own: the record keeps it by its id and aliases its old key.
+func _test_moved_items_are_aliased() -> void:
+	var build := _temp("r13/build")
+	var out := _temp("r13/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/x.json": ID_A})
+	_write_characters(build, {HERO: "characters\\hero.sfc"})
+	_reconciled_sync(build, out)
+	_check("R13 [setup] the record keeps the character by its id, with no file",
+		_find_entry(_owned_files(out), HERO) == {"kind": "character", "identity": HERO, "source_path": "characters\\hero.sfc",
+			"file": "", "content_hash": "", "pending": false})
+
+	_export(build, {"scripts/main.json": MAIN_ID, "act1/x.json": ID_A})
+	_write_characters(build, {HERO: "characters\\heroes\\hero.sfc"})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	var old_file := out.path_join("scripts/x.json")
+	_check("R13 the import wrote the script at its new path", FileAccess.file_exists(out.path_join("act1/x.json")))
+	_check("R13 its old file goes to the trash (got %s)" % [_trashed],
+		_trashed == [_global(old_file)] and not FileAccess.file_exists(old_file))
+	var meta := _read_meta(out)
+	_check("R13 the old script path leads to the new one (got %s)" % [meta.get("script_aliases")],
+		meta.get("script_aliases") == {"scripts/x": "act1/x"})
+	_check("R13 the old character key leads to the new one (got %s)" % [meta.get("character_aliases")],
+		meta.get("character_aliases") == {"characters\\hero.sfc": "characters\\heroes\\hero.sfc"})
+	var a = _find_entry(meta["owned_files"], ID_A)
+	_check("R13 the record has the script at its new file (got %s)" % [a],
+		a != null and a["source_path"] == "act1/x" and a["file"] == out.path_join("act1/x.json"))
+	var hero = _find_entry(meta["owned_files"], HERO)
+	_check("R13 and the character at its new key (got %s)" % [hero],
+		hero != null and hero["source_path"] == "characters\\heroes\\hero.sfc" and hero["file"] == "")
+	_check("R13 the report lists both aliases (got %s)" % [report.get("aliased")], report.get("aliased", []).size() == 2)
+	_check("R13 the removal says where the script went (got %s)" % [report.get("removed")],
+		report.get("removed", []).size() == 1 and report["removed"][0].contains("act1/x"))
+	_check("R13 nothing is listed as moved: Godot moves no file", report.get("moved") == [])
+
+
+## R14: a build of another project switches the folder to it: the record holds that project's items
+## alone, nothing of the previous project is removed, and the report says to use a separate output
+## folder per project. The next syncs of the new project reconcile as usual.
+func _test_another_project_switches_the_folder() -> void:
+	var build := _temp("r14/build")
+	var out := _temp("r14/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+
+	var other := {"projectId": OTHER_PROJECT_ID}
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, other)
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R14 nothing of the previous project goes", _trashed.is_empty() and FileAccess.file_exists(out.path_join("scripts/old.json")))
+	var meta := _read_meta(out)
+	_check("R14 the record is the exporting project's alone (got %s)" % [meta.get("owned_files")],
+		meta.get("project_id") == OTHER_PROJECT_ID and _identities(_owned_files(out)) == [MAIN_ID])
+	var why := str(report.get("not_reconciled"))
+	_check("R14 the report says the folder switched projects (got %s)" % why,
+		why.contains("switched") and why.contains("separate output folder"))
+
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/next.json": INTRO_ID}, [], true, other)
+	_reconciled_sync(build, out)
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, other)
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R14 the next syncs reconcile: the new project's deleted script goes, the old one's stays (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/next.json"))] and FileAccess.file_exists(out.path_join("scripts/old.json")))
+
+
+## R15: a data-only sync exports no media, so media are held: a medium gone from its list is neither
+## removed nor recorded as gone, and one still listed stays. Scripts still reconcile.
+func _test_data_only_sync_holds_media() -> void:
+	var build := _temp("r15/build")
+	var out := _temp("r15/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID}, ["images/bg.png", "images/gone.png"])
+	_reconciled_sync(build, out)
+	var gone_before = _find_entry(_owned_files(out), "images/gone.png")
+
+	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"], true, {"dataOnly": true})
+	_rm_rf(build.path_join("images"))
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	_check("R15 the deleted script goes and no medium does (got %s)" % [_trashed],
+		_trashed == [_global(out.path_join("scripts/old.json"))])
+	_check("R15 both copies stay",
+		FileAccess.file_exists(out.path_join("images/bg.png")) and FileAccess.file_exists(out.path_join("images/gone.png")))
+	var owned := _owned_files(out)
+	_check("R15 the medium gone from the list stays in the record as it was (got %s)" % [owned],
+		gone_before != null and _find_entry(owned, "images/gone.png") == gone_before)
+	_check("R15 the medium still listed stays in the record", _lists(owned, "images/bg.png"))
+
+
+## R16: a script deleted and another made at its path: the import writes the new one over the old
+## file, so the file is the new script's and nothing goes.
+func _test_reused_path_belongs_to_the_new_script() -> void:
+	var build := _temp("r16/build")
+	var out := _temp("r16/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/x.json": ID_A})
+	_reconciled_sync(build, out)
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/x.json": ID_C})
+	_trashed.clear()
+	_reconciled_sync(build, out)
+	var file := out.path_join("scripts/x.json")
+	_check("R16 nothing goes to the trash (got %s)" % [_trashed], _trashed.is_empty())
+	var text := _read_text(file)
+	_check("R16 the file holds the new script", text.contains(ID_C))
+	var owned := _owned_files(out)
+	_check("R16 the record gives the file to the new script alone (got %s)" % [owned],
+		not _lists(owned, ID_A) and _find_entry(owned, ID_C) != null and _find_entry(owned, ID_C)["file"] == file)
+
+
+## R17: Live Sync reconciles after its import and the dock shows what it did. The real dock is
+## driven.
+func _test_live_sync_shows_its_report() -> void:
+	var folder := _temp("r17")
+	var build := folder.path_join("build")
+	var out := _temp("r17/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_with_dock(_check_the_live_sync_report.bind(folder, out))
+
+
+func _check_the_live_sync_report(dock, folder: String, out: String) -> void:
+	dock._output_path_edit.text = out
+	# Nothing listens on port 1, and nothing polls the socket
+	dock._sync_port_edit.value = 1
+	dock._on_connect_pressed()
+	_trashed.clear()
+	dock._ws_sync._handle_project_updated({"payload": {"projectPath": folder}})
+	var old_file := out.path_join("scripts/old.json")
+	_check("R17 the sync's removal reaches the trash (got %s)" % [_trashed], _trashed == [_global(old_file)])
+	_check("R17 the dock shows it (got %s)" % dock._report_label.text, dock._report_label.text.contains(old_file))
+	_check("R17 the dock's status shows the sync (got %s)" % dock._status_label.text, dock._status_label.text.begins_with("Sync:"))
+
+
+# =============================================================================
 # Helpers
 # =============================================================================
 
@@ -680,3 +2185,309 @@ static func _rm_rf(path: String) -> void:
 		name = dir.get_next()
 	dir.list_dir_end()
 	DirAccess.remove_absolute(path)
+
+
+# =============================================================================
+# Planner helpers
+# =============================================================================
+
+## The file a sync made for an item: a carried entry keeps it, a fresh one has none.
+static func _file_for(identity: String) -> String:
+	return "res://plan_tests/" + identity.replace("/", "_").replace("\\", "_")
+
+
+static func _owned(kind: String, identity: String, source_path: String, content_hash: String = "") -> Dictionary:
+	return {"kind": kind, "identity": identity, "source_path": source_path, "file": _file_for(identity),
+		"content_hash": content_hash, "pending": false}
+
+
+static func _script_entry(id: String, path: String) -> Dictionary:
+	return _owned(SCRIPT, id, path)
+
+
+static func _character_entry(id: String, key: String) -> Dictionary:
+	return _owned(CHARACTER, id, key)
+
+
+static func _data_asset_entry(id: String) -> Dictionary:
+	return _owned(DATA_ASSET, id, id)
+
+
+static func _media_entry(path: String, content_hash: String) -> Dictionary:
+	return _owned(MEDIA, path, path, content_hash)
+
+
+static func _pending(entry: Dictionary) -> Dictionary:
+	var pending := entry.duplicate()
+	pending["pending"] = true
+	return pending
+
+
+## The entry naming another file than its item's usual one: a second file of the same item.
+static func _with_file(entry: Dictionary, file: String) -> Dictionary:
+	var other := entry.duplicate()
+	other["file"] = file
+	return other
+
+
+## A record of the project PROJECT_ID, last reconciled from LAST_EXPORT, as the metadata keeps it.
+static func _plan_record(entries: Array) -> Dictionary:
+	return {"record_version": 1, "project_id": PROJECT_ID, "last_reconciled_export": LAST_EXPORT,
+		"owned_files": entries.duplicate(), "script_aliases": {}, "character_aliases": {}}
+
+
+## A build that lists its contents, in the shape the planner reads, with the content hash of each
+## of its media files.
+class PlanBuild:
+	var info := {}
+	var media_hashes := {}
+
+	func _init(project_id: String, modified: String) -> void:
+		info = {"project_id": project_id, "modified": modified, "has_contents": true, "data_only": false,
+			"scripts": [], "characters": {}, "data_assets": [], "media": []}
+
+	func with_script(path: String, id: String):
+		info["scripts"].append({"path": path, "id": id})
+		return self
+
+	func with_character(id: String, key: String):
+		info["characters"][id] = key
+		return self
+
+	func with_data_asset(id: String):
+		info["data_assets"].append(id)
+		return self
+
+	## A listed media path, with the hash of its file, or none when the file is not in the build.
+	func with_media(path: String, content_hash: String):
+		info["media"].append(path)
+		if not content_hash.is_empty():
+			media_hashes[path] = content_hash
+		return self
+
+
+## A build of the project PROJECT_ID exported at NEXT_EXPORT.
+static func _plan_build() -> PlanBuild:
+	return PlanBuild.new(PROJECT_ID, NEXT_EXPORT)
+
+
+## Where each of [param entries]' files is: all at [param location]. A file not placed is Inside.
+static func _placed(entries: Array, location: int) -> Dictionary:
+	var locations := {}
+	for entry in entries:
+		_place(locations, entry, location)
+	return locations
+
+
+static func _place(locations: Dictionary, entry: Dictionary, location: int) -> void:
+	locations[entry["file"]] = location
+
+
+static func _plan_for(record: Dictionary, build: PlanBuild, locations: Dictionary = {}) -> Dictionary:
+	var location_of := func(entry: Dictionary) -> int: return locations.get(entry["file"], PlannerScript.Location.INSIDE)
+	return PlannerScript.plan(record, build.info, location_of, build.media_hashes)
+
+
+## Every file Inside, counting in asked[0] how many times the planner asks.
+static func _counting_inside(asked: Array) -> Callable:
+	return func(_entry: Dictionary) -> int: asked[0] += 1; return PlannerScript.Location.INSIDE
+
+
+## The build reconciles: no skip, no project switch.
+func _reconciles(what: String, plan: Dictionary) -> void:
+	_check("%s: the build reconciles (got %s)" % [what, plan["skip"]], plan["skip"] == "")
+	_check("%s: the project is the record's" % what, not plan["switched_project"])
+
+
+## The plan moves, vacates, removes and releases nothing.
+func _nothing_done(what: String, plan: Dictionary) -> void:
+	_check("%s: nothing moves" % what, plan["moves"].is_empty())
+	_check("%s: nothing is vacated" % what, plan["vacate"].is_empty())
+	_check("%s: nothing is removed" % what, plan["removals"].is_empty())
+	_check("%s: nothing is released" % what, plan["releases"].is_empty())
+
+
+## The plan moves the entry with [param old]'s identity from old's path to [param to].
+func _moves(what: String, plan: Dictionary, old: Dictionary, to: String) -> void:
+	var found = null
+	for move in plan["moves"]:
+		if move["entry"]["identity"] == old["identity"]:
+			found = move
+			break
+	_check("%s: it moves" % what, found != null)
+	if found == null:
+		return
+	_check("%s: it moves to its path now (got %s)" % [what, found["to"]], found["to"] == to)
+	_check("%s: the move names where it was" % what, found["entry"]["source_path"] == old["source_path"])
+	_check("%s: the move names its file" % what, found["entry"]["file"] == old["file"])
+
+
+## The new record lists the item at [param path], not pending: carried on with [param old]'s file
+## when old is given, else fresh, with no file yet.
+func _recorded(what: String, plan: Dictionary, kind: String, identity: String, path: String, old) -> void:
+	var entry = _find_entry(plan["new_owned"], identity)
+	_check("%s: the new record lists it" % what, entry != null)
+	if entry == null:
+		return
+	_check("%s: its kind (got %s)" % [what, entry["kind"]], entry["kind"] == kind)
+	_check("%s: its path (got %s)" % [what, entry["source_path"]], entry["source_path"] == path)
+	_check("%s: not pending" % what, not entry["pending"])
+	if old != null:
+		_check("%s: it keeps its file (got %s)" % [what, entry["file"]], entry["file"] == old["file"])
+	else:
+		_check("%s: a fresh entry, the import makes its file (got %s)" % [what, entry["file"]], entry["file"] == "")
+
+
+## A skipped plan: the reason, nothing planned, and the record's entries and aliases as they were.
+func _skipped(what: String, plan: Dictionary, record: Dictionary, reason: String) -> void:
+	_check("%s: the skip reason (got %s)" % [what, plan["skip"]], plan["skip"] == reason)
+	_nothing_done(what, plan)
+	_check("%s: no project switch" % what, not plan["switched_project"])
+	_check("%s: the record keeps every entry as it was" % what, plan["new_owned"] == record["owned_files"])
+	_check("%s: the script aliases stay" % what, plan["script_aliases"] == record["script_aliases"])
+	_check("%s: the character aliases stay" % what, plan["character_aliases"] == record["character_aliases"])
+
+
+## The entry of [param entries] with [param identity], or null.
+static func _find_entry(entries: Array, identity: String) -> Variant:
+	for entry in entries:
+		if entry is Dictionary and entry.get("identity") == identity:
+			return entry
+	return null
+
+
+static func _lists(entries: Array, identity: String) -> bool:
+	return _find_entry(entries, identity) != null
+
+
+static func _count_entries(entries: Array, identity: String) -> int:
+	return entries.filter(func(entry): return entry["identity"] == identity).size()
+
+
+static func _identities(entries: Array) -> Array:
+	return entries.map(func(entry): return entry["identity"])
+
+
+static func _hash_of(plan: Dictionary, identity: String) -> String:
+	var entry = _find_entry(plan["new_owned"], identity)
+	return entry["content_hash"] if entry != null else ""
+
+
+## Change every entry and alias the plan holds and empty its lists, as a caller may.
+static func _change_everything(plan: Dictionary) -> void:
+	var entries: Array = plan["new_owned"] + plan["removals"] + plan["releases"]
+	for move in plan["moves"]:
+		entries.append(move["entry"])
+	for vacate in plan["vacate"]:
+		entries.append(vacate["entry"])
+	for entry in entries:
+		entry["source_path"] += "-changed"
+		entry["file"] += "-changed"
+		entry["pending"] = not entry["pending"]
+	for aliases in [plan["script_aliases"], plan["character_aliases"]]:
+		for from in aliases:
+			aliases[from] += "-changed"
+	plan["new_owned"].clear()
+	plan["script_aliases"].clear()
+	plan["character_aliases"].clear()
+
+
+# =============================================================================
+# Cleanup helpers
+# =============================================================================
+
+## Import [param build] into [param out] and clean up after it as the dock and Live Sync do. The
+## import must report no errors. Returns the cleanup's report.
+func _reconciled_sync(build: String, out: String) -> Dictionary:
+	var importer := ImporterScript.new()
+	var project = importer.import_project(build, out)
+	_check("[setup] a sync into %s imports with no errors (got %d)" % [out, importer.get_error_count()],
+		project != null and importer.get_error_count() == 0)
+	if project == null:
+		return {}
+	return ReconcileScript.new().after_import(importer, project, build, out)
+
+
+## The system's trash, stood in for: notes each path it is handed, refuses those in _trash_refuses
+## and takes the rest out of their folder.
+func _trash(path: String) -> Error:
+	_trashed.append(path)
+	if path in _trash_refuses:
+		return FAILED
+	return DirAccess.remove_absolute(path)
+
+
+## Run [param checks] with the real dock in the tree, then put back the developer's settings file,
+## which the dock saves, however the checks end: a script error stops only the function it happens
+## in.
+func _with_dock(checks: Callable) -> void:
+	var had_settings := FileAccess.file_exists(SETTINGS_PATH)
+	var saved_settings := FileAccess.get_file_as_string(SETTINGS_PATH) if had_settings else ""
+	var dock = DockScript.new()
+	root.add_child(dock)
+	checks.call(dock)
+	if dock._ws_sync != null:
+		dock._on_disconnect_pressed()
+	root.remove_child(dock)
+	dock.free()
+	if had_settings:
+		var file := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+		file.store_string(saved_settings)
+		file.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
+	_check("the dock's settings file is as it was", FileAccess.file_exists(SETTINGS_PATH) == had_settings
+		and (not had_settings or FileAccess.get_file_as_string(SETTINGS_PATH) == saved_settings))
+
+
+## The record entries the metadata in [param out] holds.
+func _owned_files(out: String) -> Array:
+	var owned = _read_meta(out).get("owned_files")
+	return owned if owned is Array else []
+
+
+## True when [param entries] hold [param file], pending.
+static func _pending_at(entries: Array, file: String) -> bool:
+	return entries.any(func(entry): return entry["file"] == file and entry["pending"] == true)
+
+
+## True when the report holds every key and says nothing: nothing moved, removed, kept, released or
+## aliased, nothing unreconciled and no leftovers.
+static func _says_nothing(report: Dictionary) -> bool:
+	if not report.has_all(["moved", "removed", "kept", "released", "aliased", "not_reconciled", "leftovers"]):
+		return false
+	for key in ["moved", "removed", "kept", "released", "aliased"]:
+		if not report[key].is_empty():
+			return false
+	return report["not_reconciled"] == "" and report["leftovers"] == 0
+
+
+## Add to the record in [param out] an entry naming the image used in place, [param original], as
+## its copy, as a hand edit could.
+func _name_in_record(out: String, original: String) -> void:
+	var meta := _read_meta(out)
+	var owned: Array = meta.get("owned_files", [])
+	owned.append({"kind": "media", "identity": "images/hero.png", "source_path": "images/hero.png", "file": original,
+		"content_hash": FileAccess.get_md5(original), "pending": false})
+	meta["owned_files"] = owned
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+
+
+## Write characters.json and character-index.json into [param build] for [param characters] (id
+## -> record key), as StoryFlow Editor exports them.
+func _write_characters(build: String, characters: Dictionary) -> void:
+	var records := {}
+	for id in characters:
+		records[characters[id]] = {"name": id}
+	_write_text(build.path_join("characters.json"), JSON.stringify({"characters": records, "strings": {}}))
+	_write_text(build.path_join("character-index.json"), JSON.stringify({"schemaVersion": "1", "characters": characters}))
+
+
+static func _global(path: String) -> String:
+	return ProjectSettings.globalize_path(path)
+
+
+## True when the file system ignores case where [param path] is.
+static func _case_insensitive(path: String) -> bool:
+	var global := _global(path)
+	return DirAccess.dir_exists_absolute(global.to_upper()) and DirAccess.dir_exists_absolute(global.to_lower())

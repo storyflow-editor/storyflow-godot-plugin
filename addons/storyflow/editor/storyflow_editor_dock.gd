@@ -7,10 +7,16 @@ signal connection_state_changed(is_connected: bool)
 const SETTINGS_PATH := "res://addons/storyflow/.storyflow_settings.cfg"
 const DEFAULT_OUTPUT_DIR := "res://storyflow"
 
+# Preloaded by path: a class added by a plugin update may not be in the global class cache yet when
+# the dock first loads.
+const StoryFlowReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
+
 var _project_path_edit: LineEdit
 var _output_path_edit: LineEdit
 var _import_button: Button
 var _status_label: Label
+## What the last import's cleanup did, see [method _show_report].
+var _report_label: Label
 var _sync_port_edit: SpinBox
 var _connect_button: Button
 var _disconnect_button: Button
@@ -120,6 +126,12 @@ func _build_ui() -> void:
 	_status_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 	root.add_child(_status_label)
 
+	_report_label = Label.new()
+	_report_label.text = ""
+	_report_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_report_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+	root.add_child(_report_label)
+
 	root.add_child(HSeparator.new())
 
 	# === Import Section ===
@@ -194,9 +206,12 @@ func _on_import_pressed() -> void:
 	_save_settings()
 
 	var importer := StoryFlowImporter.new()
-	var project := importer.import_project(build_dir, _get_output_dir())
+	var output_dir := _get_output_dir()
+	var project := importer.import_project(build_dir, output_dir)
 
 	if project:
+		var report := StoryFlowReconcileScript.new().after_import(importer, project, build_dir, output_dir)
+		_scan_file_system()
 		_set_project_on_manager(project)
 		var errors := importer.get_error_count()
 		if errors > 0:
@@ -204,8 +219,10 @@ func _on_import_pressed() -> void:
 				project.title, errors]
 		else:
 			_status_label.text = "Import complete: %s" % project.title
+		_show_report(report)
 	else:
 		_status_label.text = "Import failed. Check Output log."
+		_show_report({})
 
 	_import_button.disabled = false
 
@@ -284,11 +301,31 @@ func _on_ws_sync_complete(project: StoryFlowProject, error_count: int) -> void:
 	else:
 		_status_label.text = "Sync: %s (%d scripts)" % [project.title, project.scripts.size()]
 	_sync_status_label.text = "Status: Connected"
+	_show_report(_ws_sync.get_reconcile_report() if _ws_sync else {})
 
 
 func _on_ws_sync_failed() -> void:
 	_status_label.text = "Sync failed. Check Output log."
 	_sync_status_label.text = "Status: Connected"
+	_show_report({})
+
+
+## Show what the last import's cleanup did: why it removed nothing, then what it removed, kept,
+## released and aliased. See StoryFlowReconcile.after_import.
+func _show_report(report: Dictionary) -> void:
+	var lines := PackedStringArray()
+	var why: String = report.get("not_reconciled", "")
+	if not why.is_empty():
+		lines.append(why)
+	for key in ["moved", "removed", "kept", "released", "aliased"]:
+		lines.append_array(PackedStringArray(report.get(key, [])))
+	_report_label.text = "\n".join(lines)
+
+
+## Let the editor see what the import wrote and its cleanup removed.
+func _scan_file_system() -> void:
+	if Engine.is_editor_hint():
+		EditorInterface.get_resource_filesystem().scan()
 
 
 func _set_project_on_manager(project: StoryFlowProject) -> void:

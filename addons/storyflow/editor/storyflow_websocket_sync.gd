@@ -16,8 +16,14 @@ var _port: int = 9000
 var _is_connected: bool = false
 var _reconnect_attempts: int = 0
 var _output_dir: String = StoryFlowEditorDock.DEFAULT_OUTPUT_DIR
+## What the cleanup after the last sync's import did, see [method get_reconcile_report].
+var _reconcile_report: Dictionary = {}
 
 const MAX_RECONNECT_ATTEMPTS := 5
+
+# Preloaded by path: a class added by a plugin update may not be in the global class cache yet when
+# this script first loads.
+const StoryFlowReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
 
 
 func connect_to_editor(port: int = 9000) -> void:
@@ -50,6 +56,12 @@ func request_sync() -> void:
 
 func set_output_dir(dir: String) -> void:
 	_output_dir = dir
+
+
+## What the cleanup after the last sync's import did: the report of
+## StoryFlowReconcile.after_import, read by the dock on [signal sync_complete].
+func get_reconcile_report() -> Dictionary:
+	return _reconcile_report
 
 
 func poll() -> void:
@@ -130,6 +142,7 @@ func _handle_project_updated(data: Dictionary) -> void:
 	# The editor sends { type: "project-updated", payload: { projectPath: "..." } }
 	# The projectPath is the absolute path to the StoryFlow project directory.
 	# The build files are in projectPath/build/
+	_reconcile_report = {}
 	var payload: Dictionary = data.get("payload", {})
 	var project_path: String = payload.get("projectPath", "")
 
@@ -146,6 +159,10 @@ func _handle_project_updated(data: Dictionary) -> void:
 	var importer := StoryFlowImporter.new()
 	var project := importer.import_project(build_dir, _output_dir)
 	if project:
+		_reconcile_report = StoryFlowReconcileScript.new().after_import(importer, project, build_dir, _output_dir)
+		# Let the editor see what the import wrote and its cleanup removed
+		if Engine.is_editor_hint():
+			EditorInterface.get_resource_filesystem().scan()
 		sync_complete.emit(project, importer.get_error_count())
 	else:
 		push_error("[StoryFlow] Failed to import project from sync")

@@ -38,6 +38,9 @@ var _error_count: int = 0
 ## its record.
 var _previous_meta: Dictionary = {}
 
+## What this import read of the build's contents list, see [method read_build_contents].
+var _build_contents: Dictionary = {}
+
 ## Files the copy of the build directory wrote, or found already up to date, under
 ## output_dir: simplified path -> the path as written.
 var _written_files: Dictionary = {}
@@ -88,6 +91,18 @@ var _in_place_stale_copies: Array[String] = []
 func get_error_count() -> int:
 	return _error_count
 
+
+## The metadata the output directory held before the last [method import_project]
+## wrote its own: the record the editor's cleanup plans from.
+func get_previous_meta() -> Dictionary:
+	return _previous_meta
+
+
+## What the last [method import_project] read of the build's contents list, as
+## [method read_build_contents] gives it. Empty when the import found no project file.
+func get_build_contents() -> Dictionary:
+	return _build_contents
+
 ## Import a full StoryFlow project from an exported build directory.
 ##
 ## [param build_dir] Absolute path to the build folder (contains project.storyflow).
@@ -95,6 +110,7 @@ func get_error_count() -> int:
 ## Returns the imported [StoryFlowProject], or [code]null[/code] on failure.
 func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	_error_count = 0
+	_build_contents = {}
 	_copied_sources.clear()
 	_published_targets.clear()
 	_written_files.clear()
@@ -315,6 +331,7 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	# there is a leftover of an earlier sync and stays unloaded. A sync, and a reload with
 	# neither list, sweep the folder: StoryFlow Editor clears its build before every export.
 	var build_contents := read_build_contents(project_json)
+	_build_contents = build_contents
 	if not build_contents["error"].is_empty():
 		push_warning("StoryFlow: The contents list in %s can't be read (%s), so the import goes on without it. Export again from StoryFlow Editor." % [
 			project_file, build_contents["error"]])
@@ -418,7 +435,8 @@ static func is_editor_project_file(source_file: String) -> bool:
 
 
 ## What a build's parsed project file says about the build, read without ever
-## failing: [code]{ project_id, modified, has_contents, error, scripts, media }[/code].
+## failing: [code]{ project_id, modified, data_only, has_contents, error, scripts,
+## media }[/code].
 ##
 ## A build from an older StoryFlow Editor has no contents list, whatever else it
 ## lacks: [code]has_contents[/code] is false. A list that is there is read whole or
@@ -426,14 +444,17 @@ static func is_editor_project_file(source_file: String) -> bool:
 ## and [code]media[/code] stay empty. [code]scripts[/code] holds
 ## [code]{ path, id }[/code] for each listed script file and [code]media[/code] each
 ## listed media path, all as written. Judging the ids is the reconcile's, so an id
-## that is not text reads as none.
+## that is not text reads as none. [code]data_only[/code] is true only for a build
+## that says it holds no media.
 static func read_build_contents(project_json: Dictionary) -> Dictionary:
 	var project_id = project_json.get("projectId")
 	var metadata = project_json.get("metadata")
 	var modified = metadata.get("modified") if metadata is Dictionary else null
+	var data_only = project_json.get("dataOnly")
 	var read := {
 		"project_id": project_id if project_id is String else "",
 		"modified": modified if modified is String else "",
+		"data_only": data_only is bool and data_only,
 		"has_contents": project_json.has("contents"),
 		"error": "",
 		"scripts": [],
