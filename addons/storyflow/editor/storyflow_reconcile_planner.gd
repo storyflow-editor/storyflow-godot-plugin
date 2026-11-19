@@ -115,7 +115,10 @@ enum Location {
 ##   build): to that item's path now when the item moved again (A to B, then B to C, gives A to C and
 ##   B to C), and gone when the item left the build. An alias goes as well when its old path, free in
 ##   the previous build, is a real item's again, since a lookup finds the real item first. The aliases
-##   of a swap stay: neither path was ever free.
+##   of a swap or a rotation stay in the sync that makes them, inert while a real item holds each old
+##   path. At a later sync an alias the record has goes when another item held its old path in the
+##   previous build: once that item is deleted, the alias would make its path find the item it once
+##   named.
 ##
 ## Identities, paths and hashes match ignoring case, as the Unreal planner's maps do, while whether a
 ## path changed, an entry is at its item's path and an alias leads to its own path are decided case
@@ -435,9 +438,10 @@ static func _carry_rank(entry: Dictionary, location: int, items: BuildItems) -> 
 	return (3 if in_folder else 0) + standing
 
 
-## One kind's aliases after this build: the record's own, each following the item it leads to, plus
-## one from the old path of each item whose path changed, less those leading to their own path and
-## those whose old path, free in the previous build, is a real item's again.
+## One kind's aliases after this build: the record's own, each following the item it leads to, but
+## those whose old path another item held in the previous build, plus one from the old path of each
+## item whose path changed, less those leading to their own path and those whose old path, free in
+## the previous build, is a real item's again.
 static func _plan_aliases(old_aliases: Dictionary, old_entries: Array, kind: String, now: KindItems) -> Dictionary:
 	# The item at each path of the previous build. A pending entry's item had already left it.
 	var previous_at := {}
@@ -451,7 +455,10 @@ static func _plan_aliases(old_aliases: Dictionary, old_entries: Array, kind: Str
 	for from in old_aliases:
 		var identity = previous_at.get(old_aliases[from].to_lower())
 		var path = now.path_of(identity) if identity != null else null
-		if path != null:
+		# A swap's or a rotation's alias, inert while another item held its old path, is not carried:
+		# once that item goes it would make the path find the item it once named
+		var held_by = previous_at.get(from.to_lower())
+		if path != null and (held_by == null or held_by.to_lower() == identity.to_lower()):
 			leads[from.to_lower()] = [from, path]
 	for entry in old_entries:
 		if entry["kind"] != kind:

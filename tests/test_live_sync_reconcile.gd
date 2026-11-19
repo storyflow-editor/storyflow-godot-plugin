@@ -12,11 +12,11 @@ extends SceneTree
 ##
 ## The planner (StoryFlowReconcilePlanner) is the Unreal plugin's, rule for rule, and so are its
 ## tests: P1 to P23 of the planner table the three plugins share, the kept copy and carrier cases,
-## one test per skip reason, then what GDScript adds as Unity's C# does (the planner leaves the
-## record as it was and reads a damaged one). Each writes a record and a build by hand, says where
-## each entry's file is (Inside unless placed) and reads the plan. Paths are in the form the plan
-## uses: a script's contents path without .json, a character's record key, a Data Asset's id and a
-## media path.
+## the aliases a swap leaves, one test per skip reason, then what GDScript adds as Unity's C# does
+## (the planner leaves the record as it was and reads a damaged one). Each writes a record and a
+## build by hand, says where each entry's file is (Inside unless placed) and reads the plan. Paths
+## are in the form the plan uses: a script's contents path without .json, a character's record key,
+## a Data Asset's id and a media path.
 ##
 ## The cleanup (StoryFlowReconcile) runs after each import from the dock and Live Sync. The trash
 ## is stood in for in every test, so no file ever reaches the system's trash:
@@ -119,6 +119,7 @@ extends SceneTree
 ##       looks a character up by path: Get Character Var, its map read, {who.Coins} and
 ##       {Character.Coins} in a line, and the line's speaker, recorded under its key now.
 ##   A11 Going back to a line spoken through an old path restores it, speaker and all.
+##   A14 A script rotated away from a path and then deleted there leaves that path finding nothing.
 ##
 ## Run from the repository root (import first to build the class cache):
 ##   godot --headless --import
@@ -232,6 +233,7 @@ func _initialize() -> void:
 	_test_plan_kept_copy()
 	_test_plan_restored_kept_copies()
 	_test_plan_carrier_in_folder()
+	_test_plan_carried_swap_aliases_go()
 	_test_plan_skip_no_manifest()
 	_test_plan_skip_invalid_ids()
 	_test_plan_skip_path_outside_build()
@@ -299,6 +301,7 @@ func _initialize() -> void:
 	_test_lookups_that_find_their_item_skip_the_aliases()
 	_test_character_variable_holding_an_old_path()
 	_test_going_back_to_a_line_spoken_through_an_old_path()
+	_test_rotated_then_deleted_script_is_not_found()
 
 	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
@@ -383,7 +386,8 @@ func _test_plan_p3() -> void:
 
 
 ## P4: scripts a and b swap paths: two moves and two aliases. The aliases are inert, since a lookup
-## tries an alias only for a path no real script has, and they stay at the next sync.
+## tries an alias only for a path no real script has, and they go at the next sync: each old path
+## held the other script in the previous build (SwapAliases has why).
 func _test_plan_p4() -> void:
 	var a := _script_entry(ID_A, "scripts/x")
 	var b := _script_entry(ID_B, "scripts/y")
@@ -401,13 +405,14 @@ func _test_plan_p4() -> void:
 	_recorded("P4 a", plan, SCRIPT, ID_A, "scripts/y", a)
 	_recorded("P4 b", plan, SCRIPT, ID_B, "scripts/x", b)
 
-	# The next sync of the same build changes nothing: the swap's aliases stay.
+	# The next sync of the same build moves and removes nothing, and the swap's aliases go: neither
+	# old path was ever free.
 	var next := _plan_record(plan["new_owned"])
 	next["script_aliases"] = plan["script_aliases"]
 	var again := _plan_for(next, build)
 	_nothing_done("P4 the same build again", again)
-	_check("P4 the same build again keeps the swap's aliases (got %s)" % [again["script_aliases"]],
-		again["script_aliases"] == plan["script_aliases"])
+	_check("P4 the same build again drops the swap's aliases (got %s)" % [again["script_aliases"]],
+		again["script_aliases"].is_empty())
 
 
 ## P5: script a deleted; b stays.
@@ -976,6 +981,50 @@ func _test_plan_carrier_in_folder() -> void:
 	var asked := [0]
 	PlannerScript.plan(record, at_live_path.info, _counting_inside(asked), at_live_path.media_hashes)
 	_check("CarrierInFolder each entry's location is asked once (asked %d)" % asked[0], asked[0] == 2)
+
+
+## SwapAliases: a rotation renames intro to intro_old and intro_new to intro in one sync. Its sync
+## keeps an alias from each old path, intro's inert while the script at intro holds it. An alias the
+## record carries from an earlier sync goes when another item held its old path in the previous
+## build: once that item is deleted, the alias would make its path find the item it once named, with
+## an untrue warning. So intro finds nothing once the script there is deleted, as the path of any
+## deleted script does. The same for characters, and an alias whose old path no item held is carried
+## as before.
+func _test_plan_carried_swap_aliases_go() -> void:
+	var a := _script_entry(ID_A, "scripts/intro")
+	var b := _script_entry(ID_B, "scripts/intro_new")
+	var old_hero := _character_entry(HERO, "characters\\hero.sfc")
+	var new_hero := _character_entry(VILLAIN, "characters\\hero_new.sfc")
+	var rotated := _plan_for(_plan_record([a, b, old_hero, new_hero]), _plan_build() \
+		.with_script("scripts/intro_old.json", ID_A).with_script("scripts/intro.json", ID_B) \
+		.with_character(HERO, "characters\\hero_old.sfc").with_character(VILLAIN, "characters\\hero.sfc"))
+	_reconciles("SwapAliases the rotation", rotated)
+	_check("SwapAliases the rotation's sync keeps an alias from each old script path (got %s)" % [rotated["script_aliases"]],
+		rotated["script_aliases"] == {"scripts/intro": "scripts/intro_old", "scripts/intro_new": "scripts/intro"})
+	_check("SwapAliases and from each old character key (got %s)" % [rotated["character_aliases"]],
+		rotated["character_aliases"] == {"characters\\hero.sfc": "characters\\hero_old.sfc",
+			"characters\\hero_new.sfc": "characters\\hero.sfc"})
+
+	# The script at intro and the character at hero's key are deleted at the next sync
+	var record := _plan_record(rotated["new_owned"])
+	record["script_aliases"] = rotated["script_aliases"]
+	record["character_aliases"] = rotated["character_aliases"]
+	var deleted := _plan_for(record, _plan_build().with_script("scripts/intro_old.json", ID_A) \
+		.with_character(HERO, "characters\\hero_old.sfc"))
+	_reconciles("SwapAliases the item at the old path deleted", deleted)
+	_check("SwapAliases the deleted script and character go",
+		_lists(deleted["removals"], ID_B) and _lists(deleted["removals"], VILLAIN) and deleted["removals"].size() == 2)
+	_check("SwapAliases intro leads nowhere, so it finds nothing (got %s)" % [deleted["script_aliases"]],
+		deleted["script_aliases"].is_empty())
+	_check("SwapAliases nor does the hero's old key (got %s)" % [deleted["character_aliases"]],
+		deleted["character_aliases"].is_empty())
+
+	# An alias from a path no item held in the previous build follows its item as before
+	var moved := _plan_record([_script_entry(ID_A, "scripts/intro_old")])
+	moved["script_aliases"] = {"scripts/older": "scripts/intro_old"}
+	var followed := _plan_for(moved, _plan_build().with_script("act1/intro_old.json", ID_A))
+	_check("SwapAliases an alias from a free path follows its item (got %s)" % [followed["script_aliases"]],
+		followed["script_aliases"] == {"scripts/older": "act1/intro_old", "scripts/intro_old": "act1/intro_old"})
 
 
 ## Skip.NoManifest: checked first.
@@ -3289,6 +3338,39 @@ func _test_going_back_to_a_line_spoken_through_an_old_path() -> void:
 	_check("A11 under the key it has now (got %s)" % component.get_current_speaker_path(), component.get_current_speaker_path() == NEW_HERO)
 	_check("A11 and no error (got %s)" % [errors], errors.is_empty())
 	component.stop_dialogue()
+	_end_game([component, manager])
+
+
+## A14: a rotation in StoryFlow Editor renames intro to intro_old and intro_new to intro in one sync,
+## which leaves intro's alias to intro_old while the script at intro holds that path. Once that script
+## is deleted, intro fails as a deleted script always has: "Script not found", and no warning names
+## intro_old.
+func _test_rotated_then_deleted_script_is_not_found() -> void:
+	var build := _temp("a14/build")
+	var out := _temp("a14/out")
+	var main := [MAIN_ID, _line("main")]
+	_export_story(build, {"scripts/main.json": main, "scripts/intro.json": [ID_A, _line("old intro")],
+		"scripts/intro_new.json": [ID_B, _line("new intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": main, "scripts/intro_old.json": [ID_A, _line("old intro")],
+		"scripts/intro.json": [ID_B, _line("new intro")]})
+	_reconciled_sync(build, out)
+	_check("A14 [setup] the rotation's sync left an alias from each old path (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {"scripts/intro": "scripts/intro_old", "scripts/intro_new": "scripts/intro"})
+	_export_story(build, {"scripts/main.json": main, "scripts/intro_old.json": [ID_A, _line("old intro")]})
+	_reconciled_sync(build, out)
+	_check("A14 the sync that deleted the script at intro leaves no alias from intro (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {})
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.start_dialogue_with_script("scripts/intro")
+	_check("A14 intro starts nothing (got %s)" % [tags], tags.is_empty())
+	_check("A14 it is not found, as a deleted script is (got %s)" % [errors], errors == ["Script not found: scripts/intro"])
+	_check("A14 and nothing warns of a move (got %s)" % [_warned(project)], _warnings_given(project) == 0)
 	_end_game([component, manager])
 
 
