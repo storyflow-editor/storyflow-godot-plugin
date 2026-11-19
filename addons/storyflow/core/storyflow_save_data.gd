@@ -155,6 +155,37 @@ static func _sniff_dialect(parsed: Dictionary) -> String:
 	return DIALECT_UNIFIED
 
 
+## [param saved], a load's characters by the key each was saved under, with each one saved under a key
+## it had before it moved or was renamed in StoryFlow Editor at the key it has now: [param aliases]
+## leads that old key to a key of [param characters], the characters loaded. A saved key a character
+## has stays, so a real character always wins. So does an old key whose new key the save holds as
+## well, whose own entry loads there. When more than one saved key leads to the same character, each
+## stays at its own key, so what loads never depends on the save's order. A key that stays where no
+## character is loads nothing, as before. Each move is logged; the save is not rewritten, as its next
+## write is under the new key anyway.
+static func characters_at_keys_now(saved: Dictionary, characters: Dictionary, aliases: Dictionary) -> Dictionary:
+	var moved := {}
+	var arrivals := {}
+	for key in saved:
+		var to = aliases.get(key)
+		if characters.has(key) or not (to is String) or not characters.has(to) or saved.has(to):
+			continue
+		moved[key] = to
+		arrivals[to] = arrivals.get(to, 0) + 1
+	if moved.is_empty():
+		return saved
+
+	var placed := {}
+	for key in saved:
+		var to = moved.get(key)
+		if to != null and arrivals[to] == 1:
+			print("[StoryFlow] Save load put character '%s' at '%s', where it moved in StoryFlow Editor." % [key, to])
+			placed[to] = saved[key]
+		else:
+			placed[key] = saved[key]
+	return placed
+
+
 static func does_save_exist(slot_name: String) -> bool:
 	return FileAccess.file_exists(SAVE_DIR + slot_name + ".json")
 

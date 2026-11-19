@@ -145,8 +145,22 @@ func _auto_load_project(meta_path: String = DEFAULT_IMPORT_META_PATH) -> void:
 	var importer := StoryFlowImporter.new()
 	var project := importer.load_project_local(output_dir)
 	if project:
+		# A path a script or character had before it moved in StoryFlow Editor still finds it
+		project.script_aliases = _aliases_in(meta.get("script_aliases"))
+		project.character_aliases = _aliases_in(meta.get("character_aliases"))
 		set_project(project)
 		print("[StoryFlow] Project loaded: %s (%d scripts)" % [project.title, project.scripts.size()])
+
+
+## The aliases the import metadata holds under one key, old path → path now. The metadata is a file
+## anyone can edit, so only text to text is taken.
+static func _aliases_in(value) -> Dictionary:
+	var aliases := {}
+	if value is Dictionary:
+		for from in value:
+			if from is String and value[from] is String:
+				aliases[from] = value[from]
+	return aliases
 
 
 # =============================================================================
@@ -318,9 +332,16 @@ func get_runtime_characters() -> Dictionary:
 	return _runtime_characters
 
 
+## The live character at [param character_path]. When no character has the path, one a character had
+## before it moved or was renamed in StoryFlow Editor finds that character (the project's
+## character_aliases), with a warning naming both once.
 func get_runtime_character(character_path: String) -> StoryFlowCharacter:
 	var normalized := StoryFlowCharacter.normalize_path(character_path)
-	return _runtime_characters.get(normalized, null)
+	var character: StoryFlowCharacter = _runtime_characters.get(normalized, null)
+	if character or not _project:
+		return character
+	var moved := _project.moved_character_key(normalized, _runtime_characters)
+	return _runtime_characters.get(moved) if not moved.is_empty() else null
 
 
 func reset_runtime_characters() -> void:
@@ -583,8 +604,11 @@ func load_from_slot(slot_name: String) -> bool:
 
 	# Runtime characters: saved variable values merged into the existing characters, plus the
 	# display name and portrait when the document carries them (a legacy save does not, and
-	# their absence means keep the current ones).
+	# their absence means keep the current ones). A character saved under the key it had before it
+	# moved in StoryFlow Editor loads at its key now.
 	var saved_chars: Dictionary = data.get("runtime_characters", {})
+	if _project:
+		saved_chars = StoryFlowSaveData.characters_at_keys_now(saved_chars, _runtime_characters, _project.character_aliases)
 	for path in saved_chars:
 		if not _runtime_characters.has(path):
 			continue
@@ -704,6 +728,8 @@ func _initialize_from_project() -> void:
 	# accessor warnings re-arm with the project rather than surviving it.
 	reset_data_asset_access_warnings()
 	reset_character_id_access_warnings()
+	# An old path of a moved script or character warns again, once, each time a project loads
+	_project.reset_alias_warnings()
 
 	_used_once_only_options.clear()
 	# _active_dialogue_count is deliberately NOT zeroed here. A registration belongs to the

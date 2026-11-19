@@ -71,6 +71,22 @@ var language_strings: Dictionary = {}
 ## asset_key → Resource (Texture2D, AudioStream, etc.)
 var resolved_assets: Dictionary = {}
 
+## A script's old path → its path now, for scripts moved or renamed in StoryFlow Editor, keyed as
+## [member scripts] is. The manager reads it from the import metadata the last sync wrote.
+var script_aliases: Dictionary = {}
+
+## A character's old key → its key now, for characters moved or renamed in StoryFlow Editor, keyed as
+## [member characters] is. The manager reads it from the import metadata the last sync wrote.
+var character_aliases: Dictionary = {}
+
+## The warning each old path gave since the manager last loaded this project, by kind and old path:
+## an old path warns once. Inspectable on purpose, like the manager's latches: push_warning can't be
+## captured from a test, so this shows which old paths warned and the counter below how many times.
+var warned_aliases: Dictionary = {}
+
+## How many old-path warnings were given since the manager last loaded this project.
+var alias_warnings_emitted: int = 0
+
 
 ## Project metadata accepts only finite integer numbers in the supported range.
 ## Missing or malformed settings from older exports use the original limit.
@@ -82,8 +98,18 @@ static func normalize_max_script_nesting(value: Variant) -> int:
 	return int(value)
 
 
+## The script at [param path], keyed as [member scripts] is. When no script has the path, one a script
+## had before it moved or was renamed in StoryFlow Editor ([member script_aliases]) finds that script,
+## with a warning naming both paths once.
 func get_storyflow_script(path: String) -> StoryFlowScript:
-	return scripts.get(path, null)
+	var found: StoryFlowScript = scripts.get(path, null)
+	if found or not script_aliases.has(path):
+		return found
+	var moved = script_aliases[path]
+	found = scripts.get(moved, null)
+	if found:
+		_warn_moved_once("Script", path, moved)
+	return found
 
 
 func get_all_script_paths() -> PackedStringArray:
@@ -101,6 +127,43 @@ func get_localized_string(key: String, language: String = "en") -> String:
 	return global_strings.get(full_key, key)
 
 
+## The character at [param character_path]. When no character has the path, one a character had before
+## it moved or was renamed in StoryFlow Editor finds that character, as a moved script is found.
 func find_character(character_path: String) -> StoryFlowCharacter:
 	var normalized := StoryFlowCharacter.normalize_path(character_path)
-	return characters.get(normalized, null)
+	var found: StoryFlowCharacter = characters.get(normalized, null)
+	if found:
+		return found
+	var moved := moved_character_key(normalized, characters)
+	return characters.get(moved) if not moved.is_empty() else null
+
+
+## The key a character has now in [param table], keyed as [member characters] is, for [param key], a
+## key it had before it moved or was renamed in StoryFlow Editor ([member character_aliases]), with a
+## warning naming both once. Empty when no character moved from [param key], or when one in
+## [param table] has [param key] itself: a real character always wins.
+func moved_character_key(key: String, table: Dictionary) -> String:
+	if table.has(key) or not character_aliases.has(key):
+		return ""
+	var moved = character_aliases[key]
+	if not table.has(moved):
+		return ""
+	_warn_moved_once("Character", key, moved)
+	return moved
+
+
+## Start over: each old path warns again the first time it finds the item that moved. The manager
+## calls this as it loads the project.
+func reset_alias_warnings() -> void:
+	warned_aliases.clear()
+	alias_warnings_emitted = 0
+
+
+func _warn_moved_once(kind: String, old_path: String, new_path: String) -> void:
+	var key := kind + " " + old_path
+	if warned_aliases.has(key):
+		return
+	var warning := "StoryFlow: %s '%s' moved to '%s' in StoryFlow Editor. The old path still finds it, but update the reference to the new path." % [kind, old_path, new_path]
+	warned_aliases[key] = warning
+	alias_warnings_emitted += 1
+	push_warning(warning)

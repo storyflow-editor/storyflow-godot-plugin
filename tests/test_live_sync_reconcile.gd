@@ -1,6 +1,7 @@
 extends SceneTree
 ## What Live Sync leaves in the output folder: the launch filter, the ownership record kept in
-## storyflow_import_meta.json, the reconcile planner and the cleanup after each import.
+## storyflow_import_meta.json, the reconcile planner, the cleanup after each import and the aliases a
+## launched game finds moved scripts and characters by.
 ##
 ## A launched game reloads the output folder, so a script an earlier sync left there must not come
 ## back at the next launch. The reload loads only the scripts project.json's contents list names,
@@ -66,16 +67,36 @@ extends SceneTree
 ##   M6 The dock's save after a sync, with errors or not, keeps the record.
 ##   M7 A first sync with one error still leaves metadata the manager loads the project by.
 ##
+## A launched game reads the aliases the last sync recorded, so what still names the path a script or
+## character had before it moved in StoryFlow Editor finds it, with one warning a run naming both
+## paths. Each test plays the project as a game does, with the manager where components find it:
+##   A1 A component naming a script's old path starts the moved script; the manager reads the aliases
+##      from the metadata, warns once a run and again each time it loads the project.
+##   A2 A Run Script naming a script's old path reaches the moved script.
+##   A3 A character's old path finds the moved character: the component's reads and writes, the
+##      manager's and the project's lookups, during a dialogue too.
+##   A4 A save holding a character's old key loads its state at the key it has now, and the next save
+##      writes the new key in the same format.
+##   A5 A real script or character always wins over an alias, and an alias to nothing finds nothing.
+##   A6 A save's keys stay where a real character wins and where several lead to one character,
+##      whatever the order of the save.
+##   A7 A script moved and then deleted fails as a deleted script always has: its alias is gone.
+##   A8 The manager takes only aliases from text to text from the metadata.
+##   A9 A lookup that finds its item answers before the aliases, however often it is polled.
+##
 ## Run from the repository root (import first to build the class cache):
 ##   godot --headless --import
 ##   godot --headless --script res://tests/test_live_sync_reconcile.gd
 ## Or: powershell -File tests/run_tests.ps1 -GodotExe <path-to-godot>
 
+const ComponentScript := preload("res://addons/storyflow/core/storyflow_component.gd")
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const DockScript := preload("res://addons/storyflow/editor/storyflow_editor_dock.gd")
 const ManagerScript := preload("res://addons/storyflow/core/storyflow_manager.gd")
 const PlannerScript := preload("res://addons/storyflow/editor/storyflow_reconcile_planner.gd")
 const ReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
+const SaveScript := preload("res://addons/storyflow/core/storyflow_save_data.gd")
+const VariantScript := preload("res://addons/storyflow/core/storyflow_variant.gd")
 
 const META_NAME := "storyflow_import_meta.json"
 const SETTINGS_PATH := DockScript.SETTINGS_PATH
@@ -103,6 +124,17 @@ const ID_E := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 const HERO := "da_hero0001"
 const SWORD := "da_sword0001"
 const BLADE := "da_blade0002"
+const VILLAIN := "da_villain02"
+
+# The hero's record key before and after it moves in StoryFlow Editor, and the villain's, which never
+# moves.
+const OLD_HERO := "characters\\hero.sfc"
+const NEW_HERO := "characters\\heroes\\hero.sfc"
+const VILLAIN_KEY := "characters\\villain.sfc"
+
+# The warnings an old path gives.
+const INTRO_MOVED := "StoryFlow: Script 'scripts/intro' moved to 'act1/intro' in StoryFlow Editor. The old path still finds it, but update the reference to the new path."
+const HERO_MOVED := "StoryFlow: Character 'characters\\hero.sfc' moved to 'characters\\heroes\\hero.sfc' in StoryFlow Editor. The old path still finds it, but update the reference to the new path."
 
 # The record's kinds, as storyflow_import_meta.json spells them.
 const SCRIPT := "script"
@@ -120,6 +152,8 @@ var _inside_root: String = ""
 var _trashed: Array = []
 ## Paths the trash refuses.
 var _trash_refuses: Array = []
+## The save slots the alias tests wrote, removed at the end.
+var _save_slots: Array = []
 
 
 func _initialize() -> void:
@@ -131,6 +165,7 @@ func _initialize() -> void:
 	# Every reconcile this test runs, the dock's and Live Sync's included, uses the stand-in
 	var real_trash: Callable = ReconcileScript.trash
 	ReconcileScript.trash = _trash
+	var had_saves := DirAccess.dir_exists_absolute(SaveScript.SAVE_DIR)
 
 	_test_plan_p1()
 	_test_plan_p2()
@@ -200,9 +235,23 @@ func _initialize() -> void:
 	_test_unreadable_files_keep_media()
 	_test_only_files_where_syncs_write_them_go()
 
+	_test_old_script_path_starts_the_moved_script()
+	_test_run_script_into_a_moved_script()
+	_test_old_character_path_finds_the_moved_character()
+	_test_save_with_an_old_character_key_loads()
+	_test_real_items_win_over_aliases()
+	_test_saved_keys_stay_where_a_real_character_wins()
+	_test_moved_then_deleted_script_is_not_found()
+	_test_the_manager_reads_well_formed_aliases_only()
+	_test_lookups_that_find_their_item_skip_the_aliases()
+
 	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
 	_rm_rf(_inside_root)
+	for slot in _save_slots:
+		SaveScript.delete_save(slot)
+	if not had_saves:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveScript.SAVE_DIR).trim_suffix("/"))
 
 	if _failures == 0:
 		print("ALL %d CHECKS PASSED" % _checks)
@@ -2176,6 +2225,362 @@ func _test_only_files_where_syncs_write_them_go() -> void:
 
 
 # =============================================================================
+# Old paths at runtime
+# =============================================================================
+
+## A1: intro moves to act1 in StoryFlow Editor. A component that still names its old path, as a scene
+## saved before the move does, starts the moved script. The manager reads the aliases from the
+## metadata the sync wrote, as a launched game does. The run warns once naming both paths, and again
+## once each time the manager loads the project.
+func _test_old_script_path_starts_the_moved_script() -> void:
+	var build := _temp("a1/build")
+	var out := _temp("a1/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "scripts/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_check("A1 [setup] the sync left an alias from intro's old path (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {"scripts/intro": "act1/intro"})
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	_check("A1 the manager reads the aliases from the metadata (got %s)" % [project.get("script_aliases") if project else null],
+		project != null and project.get("script_aliases") == {"scripts/intro": "act1/intro"}
+		and project.get("character_aliases") == {})
+	_check("A1 no script is at intro's old path", project != null and not project.scripts.has("scripts/intro"))
+
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.script_path = "scripts/intro"
+	component.start_dialogue()
+	_check("A1 the old path starts the moved script (got %s)" % [tags], tags == ["intro"])
+	_check("A1 with a warning naming both paths (got %s)" % [_warned(project)], _warned(project) == {"Script scripts/intro": INTRO_MOVED})
+	component.stop_dialogue()
+
+	# The same old path from another component and from the manager, then the first component again
+	var other = _component(tags, errors)
+	other.start_dialogue_with_script("scripts/intro")
+	other.stop_dialogue()
+	_check("A1 the manager finds the moved script by the old path too", project != null and project.scripts.has("act1/intro")
+		and manager.get_storyflow_script("scripts/intro") == project.scripts["act1/intro"])
+	component.start_dialogue()
+	component.stop_dialogue()
+	_check("A1 each start runs the moved script (got %s)" % [tags], tags == ["intro", "intro", "intro"])
+	_check("A1 one warning a run, not one a lookup or a component (got %d)" % _warnings_given(project), _warnings_given(project) == 1)
+	_check("A1 and no error (got %s)" % [errors], errors.is_empty())
+
+	# An old path is matched as a script's own path is: without .json, case included
+	_check("A1 the old path with .json finds nothing, as a current path with .json finds nothing",
+		project != null and project.get_storyflow_script("scripts/intro.json") == null)
+	_check("A1 nor does it in other capitals", project != null and project.get_storyflow_script("Scripts/Intro") == null)
+	_check("A1 and those misses warn of nothing (got %d)" % _warnings_given(project), _warnings_given(project) == 1)
+	_check("A1 the scripts listed are only the current ones (got %s)" % [manager.get_all_script_paths()],
+		_sorted(Array(manager.get_all_script_paths())) == ["act1/intro", "scripts/main"])
+
+	# The next run, which loads the project again, and a manager given the same project again
+	manager._auto_load_project(out.path_join(META_NAME))
+	var reloaded = manager.get_project()
+	component.start_dialogue()
+	component.stop_dialogue()
+	_check("A1 the next run starts the moved script by its old path (got %s)" % [tags], tags.size() == 4 and tags[3] == "intro")
+	_check("A1 and warns again, once (got %s)" % [_warned(reloaded)], reloaded != project
+		and _warned(reloaded) == {"Script scripts/intro": INTRO_MOVED} and _warnings_given(reloaded) == 1)
+	manager.set_project(reloaded)
+	_check("A1 setting the project again starts over (got %d)" % _warnings_given(reloaded),
+		_warnings_given(reloaded) == 0 and _warned(reloaded).is_empty())
+	component.start_dialogue()
+	component.stop_dialogue()
+	_check("A1 so the old path warns once more (got %d)" % _warnings_given(reloaded), _warnings_given(reloaded) == 1)
+	_check("A1 still with no error (got %s)" % [errors], errors.is_empty())
+	_end_game([component, other, manager])
+
+
+## A2: StoryFlow Editor rewrites the Run Script that calls a moved script, as main's is here, but a
+## Run Script can still name the old path, as legacy's does. Both reach the moved script, the old path
+## with one warning.
+func _test_run_script_into_a_moved_script() -> void:
+	var build := _temp("a2/build")
+	var out := _temp("a2/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _call("scripts/intro.json")], "scripts/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _call("act1/intro.json")], "act1/intro.json": [INTRO_ID, _line("intro")],
+		"scripts/legacy.json": [ID_C, _call("scripts/intro.json")]})
+	_reconciled_sync(build, out)
+	_check("A2 [setup] the sync left an alias from intro's old path (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {"scripts/intro": "act1/intro"})
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.start_dialogue_with_script("scripts/main")
+	_check("A2 main's Run Script reaches the moved script (got %s)" % [tags], tags == ["intro"])
+	_check("A2 by its new path, with no warning (got %d)" % _warnings_given(project), _warnings_given(project) == 0)
+	component.stop_dialogue()
+
+	component.start_dialogue_with_script("scripts/legacy")
+	_check("A2 a Run Script naming the old path reaches it too (got %s)" % [tags], tags == ["intro", "intro"])
+	_check("A2 the script running is the moved one", project != null and project.scripts.has("act1/intro")
+		and component._context.current_script == project.scripts["act1/intro"])
+	_check("A2 with one warning naming both paths (got %s)" % [_warned(project)],
+		_warned(project) == {"Script scripts/intro": INTRO_MOVED} and _warnings_given(project) == 1)
+	component.stop_dialogue()
+	_check("A2 and no error (got %s)" % [errors], errors.is_empty())
+	_end_game([component, manager])
+
+
+## A3: the hero moves to a folder in StoryFlow Editor. Its old path finds it through the component's
+## reads and writes, the manager's lookup and the project's, during a dialogue too, spelled any way the
+## lookup itself takes, with one warning a run naming both keys.
+func _test_old_character_path_finds_the_moved_character() -> void:
+	var build := _temp("a3/build")
+	var out := _temp("a3/out")
+	var main := {"scripts/main.json": [MAIN_ID, _line("main")]}
+	_export_story(build, main, {HERO: [OLD_HERO, 7]})
+	_reconciled_sync(build, out)
+	_export_story(build, main, {HERO: [NEW_HERO, 7]})
+	_reconciled_sync(build, out)
+	_check("A3 [setup] the sync left an alias from the hero's old key (got %s)" % [_read_meta(out).get("character_aliases")],
+		_read_meta(out).get("character_aliases") == {OLD_HERO: NEW_HERO})
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	_check("A3 the manager reads the character aliases from the metadata (got %s)" % [project.get("character_aliases") if project else null],
+		project != null and project.get("character_aliases") == {OLD_HERO: NEW_HERO})
+	var component = _component([], [])
+	# Spelled as a game names it, with forward slashes: the old path goes through the lookup's own normalizing
+	_check("A3 the old path reads the moved character (got %d)" % _coins_of(component, "characters/hero.sfc"),
+		_coins_of(component, "characters/hero.sfc") == 7)
+	_check("A3 with a warning naming both keys (got %s)" % [_warned(project)], _warned(project) == {"Character " + OLD_HERO: HERO_MOVED})
+	component.set_character_variable("Characters\\Hero.sfc", "Coins", VariantScript.from_int(9))
+	_check("A3 and writes it, spelled any way the lookup takes (got %d)" % _coins_of(component, NEW_HERO), _coins_of(component, NEW_HERO) == 9)
+	var live = manager.get_runtime_characters().get(NEW_HERO)
+	_check("A3 the component gives the moved character's live record", live != null and component.get_character("characters/hero.sfc") == live)
+	_check("A3 so does the manager", live != null and manager.get_runtime_character(OLD_HERO) == live)
+	_check("A3 and the project gives the moved character for the old path", project != null and project.characters.has(NEW_HERO)
+		and project.find_character("characters/hero.sfc") == project.characters[NEW_HERO])
+
+	component.start_dialogue_with_script("scripts/main")
+	_check("A3 a dialogue is running", component.is_dialogue_active())
+	_check("A3 the old path reads the moved character during it (got %d)" % _coins_of(component, OLD_HERO), _coins_of(component, OLD_HERO) == 9)
+	component.stop_dialogue()
+	_check("A3 one warning a run, not one a lookup (got %d)" % _warnings_given(project), _warnings_given(project) == 1)
+	manager.set_project(project)
+	_check("A3 loading the project again starts over", _warnings_given(project) == 0)
+	_coins_of(component, OLD_HERO)
+	_check("A3 so the old path warns once more (got %d)" % _warnings_given(project), _warnings_given(project) == 1)
+	_end_game([component, manager])
+
+
+## A4: a save made before the hero moved holds it under the key it had. Loaded after the sync, its
+## saved Coins, name and image are the hero's at its new key, while the villain, which never moved,
+## loads at its own. The load warns of nothing, and the next save writes the new key in the same
+## format.
+func _test_save_with_an_old_character_key_loads() -> void:
+	var build := _temp("a4/build")
+	var out := _temp("a4/out")
+	var main := {"scripts/main.json": [MAIN_ID, _line("main")]}
+	_export_story(build, main, {HERO: [OLD_HERO, 7], VILLAIN: [VILLAIN_KEY, 1]})
+	_reconciled_sync(build, out)
+	var slot := _save_slot("a4")
+	var manager = _launch(out)
+	var component = _component([], [])
+	component.set_character_variable(OLD_HERO, "Coins", VariantScript.from_int(21))
+	component.set_character_variable(OLD_HERO, "cf_name", VariantScript.from_string("Saved Hero"))
+	component.set_character_variable(OLD_HERO, "cf_image", VariantScript.from_string("saved_image"))
+	component.set_character_variable(VILLAIN_KEY, "Coins", VariantScript.from_int(3))
+	_check("A4 [setup] the player saves before the hero moves", manager.save_to_slot(slot))
+	_end_game([component, manager])
+
+	_export_story(build, main, {HERO: [NEW_HERO, 7], VILLAIN: [VILLAIN_KEY, 1]})
+	_reconciled_sync(build, out)
+	_check("A4 [setup] the sync left an alias from the hero's old key (got %s)" % [_read_meta(out).get("character_aliases")],
+		_read_meta(out).get("character_aliases") == {OLD_HERO: NEW_HERO})
+
+	manager = _launch(out)
+	component = _component([], [])
+	var project = manager.get_project()
+	_check("A4 the save loads", manager.load_from_slot(slot))
+	_check("A4 the hero's saved Coins load at its new key (got %d)" % _coins_of(component, NEW_HERO), _coins_of(component, NEW_HERO) == 21)
+	var hero = manager.get_runtime_characters().get(NEW_HERO)
+	_check("A4 so does its saved name", hero != null and hero.character_name == "Saved Hero" and hero.name_is_literal)
+	_check("A4 and its saved image", hero != null and hero.image_key == "saved_image")
+	_check("A4 the villain, which did not move, loads at its own key (got %d)" % _coins_of(component, VILLAIN_KEY), _coins_of(component, VILLAIN_KEY) == 3)
+	var by_id = component.get_character_variable_by_id(HERO, "Coins")
+	_check("A4 the hero's id reads the saved state", by_id != null and by_id.get_int(-1) == 21)
+	_check("A4 the load warns of nothing: no lookup named the old key (got %d)" % _warnings_given(project), _warnings_given(project) == 0)
+
+	var next_slot := _save_slot("a4_next")
+	_check("A4 [setup] the next save is written", manager.save_to_slot(next_slot))
+	var next = JSON.parse_string(_read_text(SaveScript.SAVE_DIR + next_slot + ".json"))
+	var keys := _sorted(next.get("characters", {}).keys()) if next is Dictionary and next.get("characters") is Dictionary else []
+	_check("A4 the next save writes the hero under its new key, in the same format (got %s)" % [keys],
+		keys == [NEW_HERO, VILLAIN_KEY] and next.get("version") == SaveScript.SAVE_FORMAT_VERSION)
+	_end_game([component, manager])
+
+
+## A5: a swap leaves an alias each way while both paths hold real items, and an alias can lead to an
+## item gone since. A path a script or character has finds that item, never the one its alias leads to,
+## an alias to nothing finds nothing, and none of it warns.
+func _test_real_items_win_over_aliases() -> void:
+	var project = _project_with({"scripts/a": "a", "scripts/b": "b"}, {"chars\\a.sfc": 1, "chars\\b.sfc": 2})
+	project.script_aliases = {"scripts/a": "scripts/b", "scripts/b": "scripts/a", "scripts/gone": "scripts/nowhere"}
+	project.character_aliases = {"chars\\a.sfc": "chars\\b.sfc", "chars\\b.sfc": "chars\\a.sfc", "chars\\gone.sfc": "chars\\nowhere.sfc"}
+	_check("A5 a path a script has finds that script, not the one its alias leads to",
+		project.get_storyflow_script("scripts/a") == project.scripts["scripts/a"])
+	_check("A5 the other way too", project.get_storyflow_script("scripts/b") == project.scripts["scripts/b"])
+	_check("A5 an alias to a script no longer there finds nothing", project.get_storyflow_script("scripts/gone") == null)
+	_check("A5 a path a character has finds that character", project.find_character("chars/a.sfc") == project.characters["chars\\a.sfc"])
+	_check("A5 the other way too, for characters", project.find_character("chars/b.sfc") == project.characters["chars\\b.sfc"])
+	_check("A5 the project's step to a moved character leaves a key a character has where it is",
+		project.moved_character_key("chars\\a.sfc", project.characters) == "")
+	_check("A5 an alias to a character no longer there finds nothing", project.find_character("chars/gone.sfc") == null)
+	# Checked before the manager loads the project, which starts the warnings over
+	_check("A5 none of the project's lookups warns (got %s)" % [_warned(project)], _warnings_given(project) == 0 and _warned(project).is_empty())
+
+	var manager = _game_with(project)
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.start_dialogue_with_script("scripts/a")
+	component.stop_dialogue()
+	_check("A5 a component starts the script at its own path (got %s)" % [tags], tags == ["a"] and errors.is_empty())
+	_check("A5 and reads a character at its own key", _coins_of(component, "chars/a.sfc") == 1 and _coins_of(component, "chars\\b.sfc") == 2)
+	_check("A5 the manager finds it there", manager.get_runtime_character("chars/b.sfc") == manager.get_runtime_characters()["chars\\b.sfc"])
+	_check("A5 an alias to a character no longer loaded finds nothing",
+		component.get_character("chars/gone.sfc") == null and manager.get_runtime_character("chars\\gone.sfc") == null)
+	_check("A5 nor do the game's (got %s)" % [_warned(project)], _warnings_given(project) == 0 and _warned(project).is_empty())
+	_end_game([component, manager])
+
+
+## A6: what a save's keys load at when aliases could move them. A saved key a character has stays, and
+## so does an old key whose new key the save holds as well, so that entry loads there. Two saved keys
+## leading to one character each stay at their own key, while one alone moves. None of it depends on
+## the order of the save, and a load warns of nothing.
+func _test_saved_keys_stay_where_a_real_character_wins() -> void:
+	var a := "characters\\a.sfc"
+	var b := "characters\\b.sfc"
+	var c := "characters\\c.sfc"
+	var x := "characters\\x.sfc"
+	var y := "characters\\y.sfc"
+	var project = _project_with({"scripts/main": "main"}, {NEW_HERO: 7, a: 1, b: 2, c: 7})
+	# The hero moved, a and b swapped keys, and c moved from x to y and then to c, which leaves an alias
+	# from each of them
+	project.character_aliases = {OLD_HERO: NEW_HERO, a: b, b: a, x: c, y: c}
+	var manager = _game_with(project)
+	var component = _component([], [])
+
+	var orders := [[[OLD_HERO, 21], [NEW_HERO, 30], [a, 11], [b, 12]], [[b, 12], [a, 11], [NEW_HERO, 30], [OLD_HERO, 21]]]
+	for i in orders.size():
+		manager.reset_runtime_characters()
+		_check("A6 [setup] the save loads", manager.load_from_slot(_write_save("a6_both_%d" % i, orders[i])))
+		_check("A6 a save holding an old key and its new one loads the new one's entry, in order %d (got %d)" % [i, _coins_of(component, NEW_HERO)],
+			_coins_of(component, NEW_HERO) == 30)
+		_check("A6 a saved key a character has loads at that key, in order %d" % i, _coins_of(component, a) == 11)
+		_check("A6 so does its swap partner's, in order %d" % i, _coins_of(component, b) == 12)
+
+	manager.reset_runtime_characters()
+	manager.load_from_slot(_write_save("a6_a", [[a, 11]]))
+	_check("A6 a save holding a alone loads it at a, the key a character has", _coins_of(component, a) == 11)
+	_check("A6 not at b, where its alias leads", _coins_of(component, b) == 2)
+
+	orders = [[[x, 5], [y, 6]], [[y, 6], [x, 5]]]
+	for i in orders.size():
+		manager.reset_runtime_characters()
+		manager.load_from_slot(_write_save("a6_xy_%d" % i, orders[i]))
+		_check("A6 two saved keys leading to one character each stay at their own key, in order %d (got %d)" % [i, _coins_of(component, c)],
+			_coins_of(component, c) == 7)
+	manager.reset_runtime_characters()
+	manager.load_from_slot(_write_save("a6_y", [[y, 6]]))
+	_check("A6 one of them alone moves to where it leads (got %d)" % _coins_of(component, c), _coins_of(component, c) == 6)
+	_check("A6 no load warns (got %s)" % [_warned(project)], _warnings_given(project) == 0)
+	_end_game([component, manager])
+
+
+## A7: intro moves to act1 and is then deleted in StoryFlow Editor. Its alias goes with it, so its old
+## path fails as its new one does and a deleted script always has: "Script not found".
+func _test_moved_then_deleted_script_is_not_found() -> void:
+	var build := _temp("a7/build")
+	var out := _temp("a7/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "scripts/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")]})
+	_reconciled_sync(build, out)
+	_check("A7 [setup] the alias went with the script (got %s)" % [_read_meta(out).get("script_aliases")],
+		_read_meta(out).get("script_aliases") == {})
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.start_dialogue_with_script("scripts/intro")
+	component.start_dialogue_with_script("act1/intro")
+	_check("A7 neither path starts anything (got %s)" % [tags], tags.is_empty())
+	_check("A7 each is not found, as before (got %s)" % [errors], errors == ["Script not found: scripts/intro", "Script not found: act1/intro"])
+	_check("A7 and nothing warns of a move", _warnings_given(project) == 0)
+	_end_game([component, manager])
+
+
+## A8: the metadata is a file anyone can edit, so the manager takes only its aliases from text to text,
+## and loads the project whatever else it finds there. A folder synced before aliases has none.
+func _test_the_manager_reads_well_formed_aliases_only() -> void:
+	var build := _temp("a8/build")
+	var out := _temp("a8/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")]})
+	_reconciled_sync(build, out)
+	var meta := _read_meta(out)
+	meta["script_aliases"] = {"scripts/old": "scripts/main", "scripts/number": 5, "scripts/list": ["scripts/main"]}
+	meta["character_aliases"] = OLD_HERO
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+
+	var manager = _launch(out)
+	var project = manager.get_project()
+	_check("A8 the project loads", project != null and project.scripts.has("scripts/main"))
+	_check("A8 with the aliases from text to text alone (got %s and %s)" % [project.get("script_aliases") if project else null,
+		project.get("character_aliases") if project else null],
+		project != null and project.get("script_aliases") == {"scripts/old": "scripts/main"} and project.get("character_aliases") == {})
+	_check("A8 which find what they lead to", project != null and project.get_storyflow_script("scripts/old") == project.scripts["scripts/main"])
+
+	meta.erase("script_aliases")
+	meta.erase("character_aliases")
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+	manager._auto_load_project(out.path_join(META_NAME))
+	project = manager.get_project()
+	_check("A8 metadata without aliases loads the project with none", project != null and project.scripts.has("scripts/main")
+		and project.get("script_aliases") == {} and project.get("character_aliases") == {})
+	_end_game([manager])
+
+
+## A9: game code may poll these lookups every frame. One that finds its item answers before the aliases
+## are looked at, even where an alias from its own path leads to another real item, so polling it finds
+## its own item every time and never claims a warning.
+func _test_lookups_that_find_their_item_skip_the_aliases() -> void:
+	var project = _project_with({"scripts/main": "main", "scripts/other": "other"}, {"characters\\hero.sfc": 7, "characters\\other.sfc": 1})
+	project.script_aliases = {"scripts/main": "scripts/other"}
+	project.character_aliases = {"characters\\hero.sfc": "characters\\other.sfc"}
+	var manager = _game_with(project)
+	var component = _component([], [])
+	var main = project.scripts["scripts/main"]
+	var hero = project.characters["characters\\hero.sfc"]
+	var live = manager.get_runtime_characters()["characters\\hero.sfc"]
+	var found := 0
+	for i in 100:
+		if project.get_storyflow_script("scripts/main") == main and manager.get_storyflow_script("scripts/main") == main \
+				and project.find_character("characters/hero.sfc") == hero \
+				and manager.get_runtime_character("characters/hero.sfc") == live \
+				and component.get_character("characters\\hero.sfc") == live:
+			found += 1
+	_check("A9 each lookup polled finds its own item every time (got %d of 100)" % found, found == 100)
+	_check("A9 and never claims a warning (got %s)" % [_warned(project)], _warnings_given(project) == 0 and _warned(project).is_empty())
+	_end_game([component, manager])
+
+
+# =============================================================================
 # Helpers
 # =============================================================================
 
@@ -2649,3 +3054,133 @@ static func _global(path: String) -> String:
 static func _case_insensitive(path: String) -> bool:
 	var global := _global(path)
 	return DirAccess.dir_exists_absolute(global.to_upper()) and DirAccess.dir_exists_absolute(global.to_lower())
+
+
+# =============================================================================
+# Alias helpers
+# =============================================================================
+
+## Export a build into [param build] as _export does, with each of [param scripts] (build path ->
+## [id, its nodes and connections]) holding its nodes, and each of [param characters] (id -> [record
+## key, Coins]) with a Coins variable.
+func _export_story(build: String, scripts: Dictionary, characters: Dictionary = {}) -> void:
+	var ids := {}
+	for path in scripts:
+		ids[path] = scripts[path][0]
+	_export(build, ids)
+	for path in scripts:
+		var body: Dictionary = scripts[path][1].duplicate(true)
+		body["id"] = scripts[path][0]
+		_write_text(build.path_join(path), JSON.stringify(body, "\t"))
+	if characters.is_empty():
+		return
+	var records := {}
+	var index := {}
+	for id in characters:
+		records[characters[id][0]] = {"name": id, "variables": {"var_coins": {"name": "Coins", "type": "integer", "value": characters[id][1]}}}
+		index[id] = characters[id][0]
+	_write_text(build.path_join("characters.json"), JSON.stringify({"characters": records, "strings": {}}))
+	_write_text(build.path_join("character-index.json"), JSON.stringify({"schemaVersion": "1", "characters": index}))
+
+
+## A script whose start shows one line, tagged [param tag].
+static func _line(tag: String) -> Dictionary:
+	return {"nodes": {"0": {"type": "start"}, "1": {"type": "dialogue", "text": tag, "tags": [tag]}},
+		"connections": [_wire("0", "1")]}
+
+
+## A script whose start runs the script at [param target], a build path.
+static func _call(target: String) -> Dictionary:
+	return {"nodes": {"0": {"type": "start"}, "1": {"type": "runScript", "script": target}},
+		"connections": [_wire("0", "1")]}
+
+
+## The flow wire from [param source] to [param target], as StoryFlow Editor exports it.
+static func _wire(source: String, target: String) -> Dictionary:
+	return {"id": "%s-%s" % [source, target], "source": source, "target": target,
+		"sourceHandle": "source-%s-" % source, "targetHandle": "target-%s-" % target}
+
+
+## A project imported from inline data: a script at each path of [param scripts] showing one line
+## tagged with its value, and a character at each key of [param characters] with that many Coins.
+static func _project_with(scripts: Dictionary, characters: Dictionary):
+	var inline_scripts := {}
+	for path in scripts:
+		inline_scripts[path] = _line(scripts[path])
+	var records := {}
+	for key in characters:
+		records[key] = {"name": key, "variables": {"var_coins": {"name": "Coins", "type": "integer", "value": characters[key]}}}
+	return ImporterScript.new().import_project_from_json({"scripts": inline_scripts, "characters": records})
+
+
+## A game running [param project]: the manager in the tree, where components find it.
+func _game_with(project):
+	var manager = ManagerScript.new()
+	manager.name = "StoryFlowRuntime"
+	root.add_child(manager)
+	if project != null:
+		manager.set_project(project)
+	return manager
+
+
+## The game as it launches: the manager loads the project by the metadata in [param out].
+func _launch(out: String):
+	var manager = _game_with(null)
+	manager._auto_load_project(out.path_join(META_NAME))
+	return manager
+
+
+## A component in the game, putting the tags of the lines it shows in [param tags] and its errors in
+## [param errors].
+func _component(tags: Array, errors: Array):
+	var component = ComponentScript.new()
+	component.trace_enabled = false
+	root.add_child(component)
+	component.dialogue_tag_reached.connect(func(tag: String): tags.append(tag))
+	component.error_occurred.connect(func(message: String): errors.append(message))
+	return component
+
+
+## End the game: take [param nodes] out of the tree and free them, in order, the manager last.
+func _end_game(nodes: Array) -> void:
+	for node in nodes:
+		root.remove_child(node)
+		node.free()
+
+
+## The Coins the character at [param character_path] holds, read through [param component], or -1.
+static func _coins_of(component, character_path: String) -> int:
+	return component.get_character_variable(character_path, "Coins").get_int(-1)
+
+
+## The warnings [param project] gave for old paths since the manager last loaded it, by kind and path.
+static func _warned(project) -> Dictionary:
+	var warned = project.get("warned_aliases") if project != null else null
+	return warned if warned is Dictionary else {}
+
+
+## How many warnings [param project] gave for old paths since the manager last loaded it, or -1.
+static func _warnings_given(project) -> int:
+	var given = project.get("alias_warnings_emitted") if project != null else null
+	return given if given is int else -1
+
+
+## A save slot of this run named after [param what], removed at the end.
+func _save_slot(what: String) -> String:
+	var slot := "%s_%s" % [_temp_root.get_file(), what]
+	_save_slots.append(slot)
+	return slot
+
+
+## Write a save holding each character of [param coins] ([record key, Coins] pairs, in that order) with
+## its Coins, as the format holds it, and return its slot.
+func _write_save(what: String, coins: Array) -> String:
+	var characters := {}
+	for pair in coins:
+		characters[pair[0]] = {"variables": {"Coins": {"id": "var_coins", "name": "Coins", "type": "Integer", "isArray": false, "value": pair[1]}}}
+	var slot := _save_slot(what)
+	var save := {"version": SaveScript.SAVE_FORMAT_VERSION, "globalVariables": {}, "characters": characters,
+		"usedOnceOnlyOptions": [], "dataAssets": {}}
+	# Unsorted, so the characters keep the order they are given in
+	_write_text(SaveScript.SAVE_DIR + slot + ".json", JSON.stringify(save, "\t", false))
+	return slot
