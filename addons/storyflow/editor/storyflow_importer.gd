@@ -20,10 +20,31 @@ const IMPORT_META_FILENAME := "storyflow_import_meta.json"
 ## Suffix of the staging file used to publish the metadata atomically.
 const IMPORT_META_TEMP_SUFFIX := ".tmp"
 
-## Non-fatal write failures recorded during the current import: media copies,
-## build-directory copies, directory creation and the metadata write. The editor
-## dock reports the total so a partially failed sync is not shown as a success.
+## Version of the ownership record the metadata keeps.
+const RECORD_VERSION := 1
+
+## Keys of the ownership record in the metadata, see [method _ownership_record].
+const RECORD_KEYS: Array[String] = ["record_version", "project_id", "last_reconciled_export",
+	"owned_files", "script_aliases", "character_aliases"]
+
+## Non-fatal failures recorded during the current import: media copies,
+## build-directory copies, directory creation, the metadata write and listed
+## scripts that can't be read. The editor dock reports the total so a partially
+## failed sync is not shown as a success.
 var _error_count: int = 0
+
+## The metadata the output directory held before this import. A reload takes its
+## script list and in-place images from it, and a sync that records nothing keeps
+## its record.
+var _previous_meta: Dictionary = {}
+
+## Files the copy of the build directory wrote, or found already up to date, under
+## output_dir: simplified path -> the path as written.
+var _written_files: Dictionary = {}
+
+## Media copies this import wrote, or found already there, under output_dir: media
+## path -> the copy's path as written. An image used in place is no copy.
+var _media_copies: Dictionary = {}
 
 ## Source paths (simplified) already published under output_dir by this import —
 ## media handled by [method _import_media_assets] and the project file handled by
@@ -62,7 +83,7 @@ var _in_place_stale_copies: Array[String] = []
 # Public API
 # =============================================================================
 
-## Number of non-fatal write failures recorded during the last [method import_project].
+## Number of non-fatal failures recorded during the last [method import_project].
 ## Each one was also pushed as an error, so the Output log holds the details.
 func get_error_count() -> int:
 	return _error_count
@@ -76,12 +97,17 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	_error_count = 0
 	_copied_sources.clear()
 	_published_targets.clear()
+	_written_files.clear()
+	_media_copies.clear()
 	_output_root = output_dir
 	_in_place_images.clear()
 	_in_place_stale_copies.clear()
-	_previous_in_place_images = _read_in_place_images(output_dir)
+	_previous_meta = _read_import_meta(output_dir)
+	var recorded_in_place = _previous_meta.get("in_place_images", {})
+	_previous_in_place_images = recorded_in_place if recorded_in_place is Dictionary else {}
 	# A reload of the output directory reads the in-place images the sync recorded.
-	if _as_dir_prefix(build_dir) == _as_dir_prefix(output_dir):
+	var reload := _as_dir_prefix(build_dir) == _as_dir_prefix(output_dir)
+	if reload:
 		_in_place_images = _previous_in_place_images.duplicate()
 
 	# Read project.storyflow (or project.json for backwards compat)
@@ -283,32 +309,54 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 	# ------------------------------------------------------------------
 	# Scripts – standalone .json files in build directory
 	# ------------------------------------------------------------------
-	var script_files := _find_json_files_recursive(build_dir)
-	for script_file in script_files:
-		var filename := script_file.get_file()
-		# Skip non-script files. EVERY sidecar the export writes must be listed here:
-		# load_project_local re-runs this sweep on every launch, so an unlisted sidecar is
-		# imported as a phantom script named after its filename, silently, in shipped games.
-		if filename in ["project.json", "project.storyflow", "global-variables.json", "characters.json", "data-assets.json", "character-index.json", "localization.json", IMPORT_META_FILENAME]:
-			continue
+	# A reload of the output directory, which is every launch, loads only the scripts the
+	# last sync left for the game: those project.json's contents list names, else, for a
+	# build from an older StoryFlow Editor, those the metadata lists. Any other script file
+	# there is a leftover of an earlier sync and stays unloaded. A sync, and a reload with
+	# neither list, sweep the folder: StoryFlow Editor clears its build before every export.
+	var build_contents := read_build_contents(project_json)
+	if not build_contents["error"].is_empty():
+		push_warning("StoryFlow: The contents list in %s can't be read (%s), so the import goes on without it. Export again from StoryFlow Editor." % [
+			project_file, build_contents["error"]])
+	var listed_in := ""
+	var listed_files: Array = []
+	if reload and build_contents["has_contents"] and build_contents["error"].is_empty():
+		listed_in = project_file.get_file()
+		for listed_script in build_contents["scripts"]:
+			listed_files.append(listed_script["path"])
+	elif reload and _previous_meta.get("script_paths") is Array:
+		listed_in = IMPORT_META_FILENAME
+		for listed_path in _previous_meta["script_paths"]:
+			listed_files.append(str(listed_path) + ".json")
 
-		var relative := _make_relative(script_file, build_dir)
-		var script_path := _normalize_script_path(relative)
+	if listed_in.is_empty():
+		for script_file in _find_json_files_recursive(build_dir):
+			var filename := script_file.get_file()
+			# Skip non-script files. EVERY sidecar the export writes must be listed here: a
+			# reload with no list of its scripts re-runs this sweep on every launch, so an
+			# unlisted sidecar is imported as a phantom script named after its filename,
+			# silently, in shipped games.
+			if filename in ["project.json", "project.storyflow", "global-variables.json", "characters.json", "data-assets.json", "character-index.json", "localization.json", IMPORT_META_FILENAME]:
+				continue
 
-		# Skip if already imported from inline
-		if project.scripts.has(script_path):
-			continue
+			var relative := _make_relative(script_file, build_dir)
+			var script_path := _normalize_script_path(relative)
 
-		var script_json := _load_json_file(script_file)
-		if script_json.is_empty():
-			continue
+			# Skip if already imported from inline
+			if project.scripts.has(script_path):
+				continue
 
-		var script := import_script(script_json)
-		if script:
-			script.script_path = script_path
-			_import_media_assets(build_dir, output_dir, script.assets, script.resolved_assets)
-			_pool_script_assets(project, script)
-			project.scripts[script_path] = script
+			_import_script_file(project, build_dir, output_dir, script_file, script_path)
+	else:
+		for relative in listed_files:
+			var script_path := _normalize_script_path(relative)
+			if project.scripts.has(script_path):
+				continue
+			# A listed script that isn't there is reported, never looked for elsewhere
+			var script_file := build_dir.path_join(relative)
+			if not _import_script_file(project, build_dir, output_dir, script_file, script_path):
+				_error_count += 1
+				push_error("StoryFlow: %s is listed in %s but is missing or can't be read" % [script_file, listed_in])
 
 	# ------------------------------------------------------------------
 	# Copy all build files into the output directory (skip if same path)
@@ -334,8 +382,10 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 				_error_count += 1
 				push_error("StoryFlow: Failed to remove stale localization sidecar: %s" % error_string(remove_error))
 
-	# Save metadata so the manager can reload from the local copy
-	if norm_build != norm_output:
+	# Save metadata so the manager can reload from the local copy. Only an import with no
+	# errors writes it: one that failed partway leaves the metadata of the last clean import,
+	# and its record, as they were.
+	if norm_build != norm_output and _error_count == 0:
 		var meta := {
 			"output_dir": output_dir,
 			"imported_at": Time.get_datetime_string_from_system(),
@@ -343,6 +393,7 @@ func import_project(build_dir: String, output_dir: String) -> StoryFlowProject:
 		}
 		if not _in_place_images.is_empty():
 			meta["in_place_images"] = _in_place_images
+		meta.merge(_ownership_record(build_dir, output_dir, build_contents))
 		if write_import_meta(output_dir, meta) != OK:
 			_error_count += 1
 
@@ -358,6 +409,54 @@ static func is_editor_project_file(source_file: String) -> bool:
 	var dir := source_file.get_base_dir()
 	return not _find_entry(dir, "content").is_empty() \
 		and not FileAccess.file_exists(dir.path_join("project.json"))
+
+
+## What a build's parsed project file says about the build, read without ever
+## failing: [code]{ project_id, modified, has_contents, error, scripts, media }[/code].
+##
+## A build from an older StoryFlow Editor has no contents list, whatever else it
+## lacks: [code]has_contents[/code] is false. A list that is there is read whole or
+## not at all: when it can't be, [code]error[/code] says why and [code]scripts[/code]
+## and [code]media[/code] stay empty. [code]scripts[/code] holds
+## [code]{ path, id }[/code] for each listed script file and [code]media[/code] each
+## listed media path, all as written. Judging the ids is the reconcile's, so an id
+## that is not text reads as none.
+static func read_build_contents(project_json: Dictionary) -> Dictionary:
+	var project_id = project_json.get("projectId")
+	var metadata = project_json.get("metadata")
+	var modified = metadata.get("modified") if metadata is Dictionary else null
+	var read := {
+		"project_id": project_id if project_id is String else "",
+		"modified": modified if modified is String else "",
+		"has_contents": project_json.has("contents"),
+		"error": "",
+		"scripts": [],
+		"media": [],
+	}
+	if not read["has_contents"]:
+		return read
+
+	var contents = project_json["contents"]
+	if not contents is Dictionary or not contents.get("scripts") is Array or not contents.get("media") is Array:
+		read["error"] = "it is not an object with a scripts list and a media list"
+		return read
+	var scripts: Array = []
+	for entry in contents["scripts"]:
+		var path = entry.get("path") if entry is Dictionary else null
+		if not path is String or path.is_empty():
+			read["error"] = "a script in it has no path"
+			return read
+		var id = entry.get("id")
+		scripts.append({"path": path, "id": id if id is String else ""})
+	var media: Array = []
+	for path in contents["media"]:
+		if not path is String or path.is_empty():
+			read["error"] = "a media entry in it is not a path"
+			return read
+		media.append(path)
+	read["scripts"] = scripts
+	read["media"] = media
+	return read
 
 
 ## Publish the project file this import parsed into the output directory under
@@ -388,6 +487,83 @@ func _publish_project_file(project_file: String, build_dir: String, output_dir: 
 	_copied_sources[build_dir.path_join("project.json").simplify_path()] = true
 	_published_targets[target.simplify_path()] = true
 	_published_targets[target.simplify_path().to_lower()] = true
+
+
+## Import the standalone script file [param script_file] into [param project] under
+## [param script_path]. False when the file is missing or holds no script.
+func _import_script_file(project: StoryFlowProject, build_dir: String, output_dir: String, script_file: String, script_path: String) -> bool:
+	var script_json := _load_json_file(script_file)
+	if script_json.is_empty():
+		return false
+
+	var script := import_script(script_json)
+	if not script:
+		return false
+	script.script_path = script_path
+	_import_media_assets(build_dir, output_dir, script.assets, script.resolved_assets)
+	_pool_script_assets(project, script)
+	project.scripts[script_path] = script
+	return true
+
+
+## The ownership record this import leaves in the metadata: what this project's
+## syncs wrote under [param output_dir], so a later sync can tell its own files
+## from anything else there.
+##
+## Only a build that lists its contents and names its project is recorded, as this
+## import left it. [code]owned_files[/code] has an entry for each listed script
+## whose file the copy wrote or found up to date, and for each media copy written
+## or found there; never an image used in place, which is the user's own file, and
+## never an .import sidecar, which follows its file. An entry is
+## [code]{ kind, identity, source_path, file, content_hash, pending }[/code]: a
+## "script" by its id, at its path without .json, the key the runtime looks it up
+## by; a "media" copy by its media path, with the MD5 of that media. [code]file[/code]
+## is the path written. Any other build, from an older StoryFlow Editor or with a
+## contents list that can't be read, keeps the record the previous import left.
+func _ownership_record(build_dir: String, output_dir: String, build_contents: Dictionary) -> Dictionary:
+	if not build_contents["has_contents"] or not build_contents["error"].is_empty() \
+			or build_contents["project_id"].is_empty():
+		var kept := {}
+		for key in RECORD_KEYS:
+			if _previous_meta.has(key):
+				kept[key] = _previous_meta[key]
+		return kept
+
+	var owned: Array = []
+	for listed_script in build_contents["scripts"]:
+		var file: String = _written_files.get(output_dir.path_join(listed_script["path"]).simplify_path(), "")
+		if not file.is_empty():
+			owned.append({
+				"kind": "script",
+				"identity": listed_script["id"],
+				"source_path": _normalize_script_path(listed_script["path"]),
+				"file": file,
+				"content_hash": "",
+				"pending": false,
+			})
+	var media_paths := _media_copies.keys()
+	media_paths.sort()
+	for media_path in media_paths:
+		var file: String = _media_copies[media_path]
+		# The media is what the build holds. A data-only build holds none, and then the
+		# copy the last full sync made is.
+		var source := build_dir.path_join(media_path)
+		owned.append({
+			"kind": "media",
+			"identity": media_path,
+			"source_path": media_path,
+			"file": file,
+			"content_hash": FileAccess.get_md5(source if FileAccess.file_exists(source) else file),
+			"pending": false,
+		})
+	return {
+		"record_version": RECORD_VERSION,
+		"project_id": build_contents["project_id"],
+		"last_reconciled_export": build_contents["modified"],
+		"owned_files": owned,
+		"script_aliases": {},
+		"character_aliases": {},
+	}
 
 
 ## Load a project from a local directory inside the Godot project (e.g. res://storyflow/).
@@ -1597,6 +1773,7 @@ func _import_media_assets(
 				# Still in use, so the clean-up of in-place images must keep it.
 				_published_targets[target_path.simplify_path()] = true
 				_published_targets[target_path.simplify_path().to_lower()] = true
+				_media_copies[asset_path] = target_path
 				continue
 			# Exported games pack only Godot's imported versions of media (no raw
 			# bytes for FileAccess); those are reachable solely through the
@@ -1627,6 +1804,7 @@ func _import_media_assets(
 		# filesystem, where such a path really is a different file, the worst it
 		# can cause is a second copy — the safe direction.
 		_published_targets[target_path.simplify_path().to_lower()] = true
+		_media_copies[asset_path] = target_path
 
 		# Load resources directly from file buffers, bypassing Godot's import
 		# pipeline entirely. This avoids stale .import cache issues on
@@ -1796,16 +1974,14 @@ static func _find_entry(dir_path: String, name: String) -> String:
 	return folded
 
 
-## The in-place images a sync recorded in the output directory's metadata.
-static func _read_in_place_images(output_dir: String) -> Dictionary:
+## The metadata an earlier import left in [param output_dir], empty when there is
+## none or it can't be read.
+static func _read_import_meta(output_dir: String) -> Dictionary:
 	var meta_path := output_dir.path_join(IMPORT_META_FILENAME)
 	if not FileAccess.file_exists(meta_path):
 		return {}
 	var meta = JSON.parse_string(FileAccess.get_file_as_string(meta_path))
-	if not meta is Dictionary:
-		return {}
-	var recorded = meta.get("in_place_images", {})
-	return recorded if recorded is Dictionary else {}
+	return meta if meta is Dictionary else {}
 
 
 ## Load a media file through Godot's import remap. In exported games the raw
@@ -2136,7 +2312,7 @@ func _copy_directory_recursive(src_dir: String, dst_dir: String) -> void:
 			# older version is removed, because the runtime reloads the output
 			# directory in place and would copy that stale file over the fresh one.
 			_remove_redundant_copy(dst_path)
-		else:
-			_copy_file(src_path, dst_path, name)
+		elif _copy_file(src_path, dst_path, name) == OK:
+			_written_files[dst_path.simplify_path()] = dst_path
 		name = dir.get_next()
 	dir.list_dir_end()

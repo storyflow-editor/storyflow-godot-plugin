@@ -277,7 +277,10 @@ func request_sync() -> void:
 
 func _on_ws_sync_complete(project: StoryFlowProject, error_count: int) -> void:
 	_set_project_on_manager(project)
-	var errors := error_count + _update_import_meta(project)
+	var errors := error_count
+	# Only a sync with no errors writes the metadata, as the importer does
+	if errors == 0:
+		errors = _update_import_meta(project)
 	if errors > 0:
 		_status_label.text = "Sync: %s (%d scripts), %d errors. Check Output log." % [
 			project.title, project.scripts.size(), errors]

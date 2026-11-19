@@ -80,7 +80,7 @@ foreach ($testName in @('driver', 'runtime', 'analyzer', 'component')) {
         $failed = 1
     }
 }
-foreach ($testName in @('nested_reference_interpolation', 'data_reference_nodes', 'data_asset_override_localization', 'script_nesting', 'loop_parity', 'array_node_parity', 'switch_on_enum_value', 'boolean_memo', 'float_to_int', 'switch_on_enum', 'random_branch_weights', 'save_float_precision', 'run_flow_depth', 'processing_depth', 'live_sync_status', 'dialogue_rollback', 'dialogue_rollback_safety', 'dialogue_rollback_ui', 'dialogue_input_pins')) {
+foreach ($testName in @('nested_reference_interpolation', 'data_reference_nodes', 'data_asset_override_localization', 'script_nesting', 'loop_parity', 'array_node_parity', 'switch_on_enum_value', 'boolean_memo', 'float_to_int', 'switch_on_enum', 'random_branch_weights', 'save_float_precision', 'run_flow_depth', 'processing_depth', 'live_sync_status', 'live_sync_reconcile', 'dialogue_rollback', 'dialogue_rollback_safety', 'dialogue_rollback_ui', 'dialogue_input_pins')) {
     $testOutput = @(& $GodotExe --headless --quit-after 600 --path $repoRoot --script "res://tests/test_$testName.gd" 2>&1)
     $testCode = $LASTEXITCODE
     $testOutput | ForEach-Object { Write-Output $_ }
