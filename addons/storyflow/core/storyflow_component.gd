@@ -321,11 +321,12 @@ func start_dialogue_with_script(path: String) -> void:
 		else:
 			push_warning("StoryFlow: failed to instantiate dialogue UI scene for '%s'" % path)
 
-	# Broadcast start events
+	# Broadcast start events. The script's path now, never an old path it was found by, so a host
+	# pairing script_started with script_ended by path always finds a match.
 	dialogue_started.emit()
 	if starting_generation != _session_generation:
 		return
-	script_started.emit(path)
+	script_started.emit(script_asset.script_path)
 	if starting_generation != _session_generation:
 		return
 
@@ -2689,7 +2690,8 @@ func _handle_run_script(node: Dictionary) -> void:
 	_context.flow_call_stack.clear()
 
 	var calling_generation := _session_generation
-	script_started.emit(target_script_path)
+	# The called script's path now, as its script_ended will carry, never an old path it was found by
+	script_started.emit(target_script.script_path)
 	if calling_generation != _session_generation:
 		return
 

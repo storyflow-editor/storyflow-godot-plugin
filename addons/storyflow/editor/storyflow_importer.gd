@@ -628,9 +628,28 @@ func _ownership_record(build_dir: String, output_dir: String, build_contents: Di
 ## Load a project from a local directory inside the Godot project (e.g. res://storyflow/).
 ## This is used at runtime/startup to load previously imported data without copying files.
 ## The local_dir should contain project.json/project.storyflow plus script JSON files.
+##
+## The project takes the aliases the metadata there holds, so a path a script or character had
+## before it moved in StoryFlow Editor still finds it however the game loads the folder: the
+## manager's own load, or a game loading its output folder and giving the project to set_project.
 func load_project_local(local_dir: String) -> StoryFlowProject:
 	# Reuse import_project but with local_dir as both source and output (no copy needed)
-	return import_project(local_dir, local_dir)
+	var project := import_project(local_dir, local_dir)
+	if project:
+		project.script_aliases = _aliases_in(_previous_meta.get("script_aliases"))
+		project.character_aliases = _aliases_in(_previous_meta.get("character_aliases"))
+	return project
+
+
+## The aliases the metadata holds under one key, old path -> path now. The metadata is a file anyone
+## can edit, so only text to text is taken.
+static func _aliases_in(value) -> Dictionary:
+	var aliases := {}
+	if value is Dictionary:
+		for from in value:
+			if from is String and value[from] is String:
+				aliases[from] = value[from]
+	return aliases
 
 
 ## Import a project from an already-parsed JSON Dictionary (e.g. from WebSocket sync).

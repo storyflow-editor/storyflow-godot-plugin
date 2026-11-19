@@ -127,6 +127,8 @@ extends SceneTree
 ##       looks a character up by path: Get Character Var, its map read, {who.Coins} and
 ##       {Character.Coins} in a line, and the line's speaker, recorded under its key now.
 ##   A11 Going back to a line spoken through an old path restores it, speaker and all.
+##   A12 script_started and script_ended carry the path a script has now, however it was reached.
+##   A13 A project a game loads itself, with load_project_local, finds old paths too.
 ##   A14 A script rotated away from a path and then deleted there leaves that path finding nothing.
 ##
 ## Run from the repository root (import first to build the class cache):
@@ -313,6 +315,8 @@ func _initialize() -> void:
 	_test_lookups_that_find_their_item_skip_the_aliases()
 	_test_character_variable_holding_an_old_path()
 	_test_going_back_to_a_line_spoken_through_an_old_path()
+	_test_script_events_carry_the_path_now()
+	_test_a_project_a_game_loads_finds_old_paths()
 	_test_rotated_then_deleted_script_is_not_found()
 
 	ReconcileScript.trash = real_trash
@@ -3293,6 +3297,11 @@ func _test_save_with_an_old_character_key_loads() -> void:
 	var by_id = component.get_character_variable_by_id(HERO, "Coins")
 	_check("A4 the hero's id reads the saved state", by_id != null and by_id.get_int(-1) == 21)
 	_check("A4 the load warns of nothing: no lookup named the old key (got %d)" % _warnings_given(project), _warnings_given(project) == 0)
+	# What the load logs for each key it moved, which a test can't capture from the log itself
+	var save_script: Script = SaveScript
+	var moved_line = save_script.get_script_constant_map().get("MOVED_CHARACTER_LOADED", "")
+	_check("A4 the load logs where it put the moved character's state (got %s)" % moved_line,
+		moved_line == "[StoryFlow] Loading the save put character '%s' at '%s', where it moved in StoryFlow Editor.")
 
 	var next_slot := _save_slot("a4_next")
 	_check("A4 [setup] the next save is written", manager.save_to_slot(next_slot))
@@ -3506,6 +3515,71 @@ func _test_going_back_to_a_line_spoken_through_an_old_path() -> void:
 	_check("A11 under the key it has now (got %s)" % component.get_current_speaker_path(), component.get_current_speaker_path() == NEW_HERO)
 	_check("A11 and no error (got %s)" % [errors], errors.is_empty())
 	component.stop_dialogue()
+	_end_game([component, manager])
+
+
+## A12: a host pairs script_started with script_ended by path. A script started through its old path,
+## and one a Run Script reaches through it, start with the path it has now, the path it ends with.
+func _test_script_events_carry_the_path_now() -> void:
+	var build := _temp("a12/build")
+	var out := _temp("a12/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "scripts/intro.json": [INTRO_ID, _line("intro")]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")],
+		"scripts/legacy.json": [ID_C, _call("scripts/intro.json")]})
+	_reconciled_sync(build, out)
+
+	var manager = _launch(out)
+	var errors := []
+	var component = _component([], errors)
+	var events := []
+	component.script_started.connect(func(path): events.append("start " + path))
+	component.script_ended.connect(func(path): events.append("end " + path))
+	component.start_dialogue_with_script("scripts/intro")
+	component.stop_dialogue()
+	_check("A12 a script started through its old path starts and ends with its path now (got %s)" % [events],
+		events == ["start act1/intro", "end act1/intro"])
+	events.clear()
+	component.start_dialogue_with_script("scripts/legacy")
+	component.stop_dialogue()
+	_check("A12 a Run Script through the old path starts the script with its path now (got %s)" % [events],
+		events == ["start scripts/legacy", "start act1/intro", "end act1/intro"])
+	_check("A12 and no error (got %s)" % [errors], errors.is_empty())
+	_end_game([component, manager])
+
+
+## A13: a game can load its project itself, as one with its own output folder or several projects
+## does: load_project_local, then set_project. That project finds a moved script and character by
+## their old paths too, with the metadata's aliases from text to text alone, as the manager's own load
+## takes them.
+func _test_a_project_a_game_loads_finds_old_paths() -> void:
+	var build := _temp("a13/build")
+	var out := _temp("a13/out")
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "scripts/intro.json": [INTRO_ID, _line("intro")]},
+		{HERO: [OLD_HERO, 7]})
+	_reconciled_sync(build, out)
+	_export_story(build, {"scripts/main.json": [MAIN_ID, _line("main")], "act1/intro.json": [INTRO_ID, _line("intro")]},
+		{HERO: [NEW_HERO, 7]})
+	_reconciled_sync(build, out)
+	var meta := _read_meta(out)
+	meta["script_aliases"]["scripts/number"] = 5
+	meta["character_aliases"]["characters\\list.sfc"] = [NEW_HERO]
+	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
+
+	var project = ImporterScript.new().load_project_local(out)
+	_check("A13 the project a game loads has the aliases from text to text (got %s and %s)" % [
+		project.get("script_aliases") if project else null, project.get("character_aliases") if project else null],
+		project != null and project.get("script_aliases") == {"scripts/intro": "act1/intro"}
+		and project.get("character_aliases") == {OLD_HERO: NEW_HERO})
+	var manager = _game_with(project)
+	var tags := []
+	var errors := []
+	var component = _component(tags, errors)
+	component.start_dialogue_with_script("scripts/intro")
+	_check("A13 its old script path starts the moved script (got %s)" % [tags], tags == ["intro"])
+	component.stop_dialogue()
+	_check("A13 its old character key reads the moved character (got %d)" % _coins_of(component, OLD_HERO), _coins_of(component, OLD_HERO) == 7)
+	_check("A13 and no error (got %s)" % [errors], errors.is_empty())
 	_end_game([component, manager])
 
 

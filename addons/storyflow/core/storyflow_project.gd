@@ -72,11 +72,13 @@ var language_strings: Dictionary = {}
 var resolved_assets: Dictionary = {}
 
 ## A script's old path → its path now, for scripts moved or renamed in StoryFlow Editor, keyed as
-## [member scripts] is. The manager reads it from the import metadata the last sync wrote.
+## [member scripts] is. Loading the output folder (StoryFlowImporter.load_project_local) reads it from
+## the import metadata the last sync wrote.
 var script_aliases: Dictionary = {}
 
 ## A character's old key → its key now, for characters moved or renamed in StoryFlow Editor, keyed as
-## [member characters] is. The manager reads it from the import metadata the last sync wrote.
+## [member characters] is. Loading the output folder (StoryFlowImporter.load_project_local) reads it
+## from the import metadata the last sync wrote.
 var character_aliases: Dictionary = {}
 
 ## The warning each old path gave since the manager last loaded this project, by kind and old path:

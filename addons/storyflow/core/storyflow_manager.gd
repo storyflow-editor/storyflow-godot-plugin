@@ -141,26 +141,14 @@ func _auto_load_project(meta_path: String = DEFAULT_IMPORT_META_PATH) -> void:
 	if output_dir.is_empty():
 		output_dir = meta_path.get_base_dir()
 
-	# Load from the local copy inside the project (output_dir IS the build dir now)
+	# Load from the local copy inside the project (output_dir IS the build dir now). The project
+	# takes the aliases its metadata holds, so a path a script or character had before it moved in
+	# StoryFlow Editor still finds it.
 	var importer := StoryFlowImporter.new()
 	var project := importer.load_project_local(output_dir)
 	if project:
-		# A path a script or character had before it moved in StoryFlow Editor still finds it
-		project.script_aliases = _aliases_in(meta.get("script_aliases"))
-		project.character_aliases = _aliases_in(meta.get("character_aliases"))
 		set_project(project)
 		print("[StoryFlow] Project loaded: %s (%d scripts)" % [project.title, project.scripts.size()])
-
-
-## The aliases the import metadata holds under one key, old path → path now. The metadata is a file
-## anyone can edit, so only text to text is taken.
-static func _aliases_in(value) -> Dictionary:
-	var aliases := {}
-	if value is Dictionary:
-		for from in value:
-			if from is String and value[from] is String:
-				aliases[from] = value[from]
-	return aliases
 
 
 # =============================================================================

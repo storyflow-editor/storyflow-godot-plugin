@@ -38,6 +38,10 @@ const SAVE_DIR := "user://storyflow_saves/"
 const DIALECT_UNIFIED := "unified"
 const DIALECT_LEGACY := "legacy"
 
+## What a load logs for each character it puts at the key it has now: the key it was saved under, then
+## that key.
+const MOVED_CHARACTER_LOADED := "[StoryFlow] Loading the save put character '%s' at '%s', where it moved in StoryFlow Editor."
+
 
 ## Write the unified v1 document.
 ##
@@ -179,7 +183,7 @@ static func characters_at_keys_now(saved: Dictionary, characters: Dictionary, al
 	for key in saved:
 		var to = moved.get(key)
 		if to != null and arrivals[to] == 1:
-			print("[StoryFlow] Save load put character '%s' at '%s', where it moved in StoryFlow Editor." % [key, to])
+			print(MOVED_CHARACTER_LOADED % [key, to])
 			placed[to] = saved[key]
 		else:
 			placed[key] = saved[key]
