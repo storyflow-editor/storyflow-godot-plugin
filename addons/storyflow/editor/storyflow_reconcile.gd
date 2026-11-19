@@ -17,9 +17,9 @@ extends RefCounted
 ## in place or anything in StoryFlow Editor's content folder.
 ##
 ## Syncs from before the ownership record left files no sync can attribute. Each reconciling sync
-## counts them by path ([method find_leftovers]) and names the dock's Clean Up Leftovers, which
-## previews them ([method preview_leftovers]), cleans up those the user ticks the way a sync removes
-## its own files ([method clean_up_leftovers]) and leaves the rest alone from then on
+## counts them ([method find_leftovers]) and names the dock's Clean Up Leftovers, which previews them
+## ([method preview_leftovers]), cleans up those the user ticks the way a sync removes its own files
+## ([method clean_up_leftovers]) and leaves the rest alone from then on
 ## ([method leave_leftovers_alone]).
 
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
@@ -40,12 +40,17 @@ const LEFT_BEHIND := "an earlier sync left it behind"
 ## The folders of the output folder a sync copies media into, each kind's flattened to its file name.
 const MEDIA_FOLDERS: Array[String] = ["images", "audio", "media"]
 
+## The folders Clean Up Leftovers never searches, whatever the output folder: the project's add-ons,
+## StoryFlow Editor's plugin among them, and Godot's own .godot.
+const NEVER_SEARCHED: Array[String] = ["res://addons", "res://.godot"]
+
 ## Moves the file at an absolute path to the system's trash and answers OK when it did:
 ## OS.move_to_trash, which tests stand in for.
 static var trash: Callable = OS.move_to_trash
 
 ## Answers the text of a file of the project, or null when it can't be read, for the check of what
-## uses a media copy and for pairing leftover scripts: FileAccess, which tests stand in for.
+## uses a media copy and for telling and pairing leftover scripts: FileAccess, which tests stand in
+## for.
 static var read_text: Callable = _read_text
 
 ## Set once this editor session has said that a newer StoryFlow Editor enables cleanup.
@@ -568,26 +573,28 @@ static func leftovers_note(count: int) -> String:
 
 
 ## What syncs from before the ownership record left in [param output_dir], which no sync can
-## attribute: every .json file anywhere in it whose name is no sidecar's (the files the importer's
-## sweep loads as scripts) that the contents list of the build the last sync published does not
-## name, then every file in its images, audio and media folders that no current media path flattens
-## to. Neither is a file the record holds or leaves alone or an image used in place, and none is ever
-## where a sync never writes a file of its kind.
+## attribute: every StoryFlow script file anywhere in it ([method _script_in]) whose name is no
+## sidecar's and that the contents list of the build the last sync published does not name, then
+## every file in its images, audio and media folders that no current media path flattens to. Neither
+## is a file the record holds or leaves alone or an image used in place, and none is ever where a sync
+## never writes a file of its kind.
 ##
 ## Each is [code]{ kind, file, path, paired_with, used_by, unreadable }[/code], scripts then media,
 ## each kind by [code]path[/code], the file's path in the output folder. The last three are left empty
 ## here: see [method preview_leftovers].
 ##
-## Never a hidden file, Godot's .import and .uid files, nor anything in a folder below the output
-## folder that holds project.json, the metadata or a .storyflow file: another sync's output folder, a
-## build folder or a StoryFlow Editor project. None when the output folder has no metadata or no
-## contents list that can be read: nothing then tells what is current. Found by path alone, reading
-## only the metadata and project.json, so every reconciling sync counts them.
+## Never any other JSON, a hidden file, Godot's .import and .uid files, anything in res://addons or
+## .godot, nor anything in a folder below the output folder that holds project.json, the metadata or
+## a .storyflow file: another sync's output folder, a build folder or a StoryFlow Editor project. None
+## when the output folder has no metadata or no contents list that can be read: nothing then tells
+## what is current ([method why_leftovers_are_unknown]). Every reconciling sync counts them: it reads
+## the metadata, project.json and the text of each .json it would list, never a current script and
+## never a resource.
 static func find_leftovers(output_dir: String) -> Array[Dictionary]:
 	var leftovers: Array[Dictionary] = []
 	var meta := ImporterScript._read_import_meta(output_dir)
 	var contents := _published_contents(output_dir)
-	if meta.is_empty() or not contents["has_contents"] or not contents["error"].is_empty():
+	if meta.is_empty() or not contents["has_contents"] or not contents["error"].is_empty() or _never_searched(output_dir):
 		return leftovers
 	# What a sync accounts for, by file: the current scripts and what the record holds or leaves alone
 	var held := _held_files(meta)
@@ -615,9 +622,27 @@ static func find_leftovers(output_dir: String) -> Array[Dictionary]:
 		relatives.sort()
 		for relative in relatives:
 			var file: String = output_dir.path_join(relative)
-			if not held.has(_canonical(file)) and _is_where_syncs_write({"kind": found[0], "file": file}, output_dir):
-				leftovers.append({"kind": found[0], "file": file, "path": relative, "paired_with": "", "used_by": [], "unreadable": ""})
+			if held.has(_canonical(file)) or not _is_where_syncs_write({"kind": found[0], "file": file}, output_dir):
+				continue
+			if found[0] == KIND_SCRIPT and _script_in(read_text.call(file)).is_empty():
+				continue
+			leftovers.append({"kind": found[0], "file": file, "path": relative, "paired_with": "", "used_by": [], "unreadable": ""})
 	return leftovers
+
+
+## Why Clean Up Leftovers can't tell what in [param output_dir] is a leftover, or an empty string
+## when it can or no sync wrote there: the last sync came from an older StoryFlow Editor, whose build
+## lists no contents, or its contents list can't be read. Either way nothing tells the current files
+## from the rest until a sync from a newer StoryFlow Editor.
+static func why_leftovers_are_unknown(output_dir: String) -> String:
+	if ImporterScript._read_import_meta(output_dir).is_empty():
+		return ""
+	var contents := _published_contents(output_dir)
+	if not contents["has_contents"]:
+		return "The last sync to %s came from an older StoryFlow Editor, so its files can't be told from leftovers. Sync once from a newer StoryFlow Editor, then press %s again." % [output_dir, CLEAN_UP_COMMAND]
+	if not contents["error"].is_empty():
+		return "The contents list the last sync to %s published can't be read (%s), so its files can't be told from leftovers. Sync again from StoryFlow Editor, then press %s again." % [output_dir, contents["error"], CLEAN_UP_COMMAND]
+	return ""
 
 
 ## What Clean Up Leftovers shows before it removes anything: the leftovers in [param output_dir]
@@ -749,17 +774,27 @@ static func _pair_scripts(leftovers: Array, output_dir: String) -> void:
 
 
 ## The ids of the nodes of the script file [param file], but the start's "0": none when it can't be
-## read or holds no nodes.
+## read or is no StoryFlow script.
 static func _node_ids(file: String) -> Array:
-	var text = read_text.call(file)
-	var json := JSON.new()
-	if not text is String or json.parse(text) != OK or not json.data is Dictionary or not json.data.get("nodes") is Dictionary:
-		return []
 	var ids: Array = []
-	for id in json.data["nodes"]:
+	for id in _script_in(read_text.call(file)).get("nodes", {}):
 		if str(id) != "0":
 			ids.append(str(id))
 	return ids
+
+
+## The StoryFlow script the file text [param text] holds, as StoryFlow Editor exports one: a JSON
+## object whose nodes are an object holding node "0", the start. Empty for any other JSON, for text
+## that is no JSON and for null, a file that could not be read. The importer itself takes any JSON
+## object for a script file, so this is what tells a leftover script from the user's own JSON.
+static func _script_in(text) -> Dictionary:
+	var json := JSON.new()
+	if not text is String or json.parse(text) != OK or not json.data is Dictionary:
+		return {}
+	var nodes = json.data.get("nodes")
+	if not nodes is Dictionary or not nodes.get("0") is Dictionary or nodes["0"].get("type") != "start":
+		return {}
+	return json.data
 
 
 ## The contents list of the build the last sync published into [param output_dir], its project.json,
@@ -787,11 +822,15 @@ static func _held_files(meta: Dictionary) -> Dictionary:
 
 
 ## The path in [param output_dir] of every .json file in its folder [param relative] (empty for the
-## output folder) and below, added to [param found]: none in a hidden folder, and none in a folder
-## below the output folder that holds project.json, the metadata or a .storyflow file, which is
-## another sync's output folder, a build folder or a StoryFlow Editor project.
+## output folder) and below, added to [param found]: none in a hidden folder or one never searched
+## ([constant NEVER_SEARCHED]), and none in a folder below the output folder that holds project.json,
+## the metadata or a .storyflow file, which is another sync's output folder, a build folder or a
+## StoryFlow Editor project.
 static func _json_files(output_dir: String, relative: String, found: Array) -> void:
-	var dir := DirAccess.open(output_dir if relative.is_empty() else output_dir.path_join(relative))
+	var folder_path := output_dir if relative.is_empty() else output_dir.path_join(relative)
+	if _never_searched(folder_path):
+		return
+	var dir := DirAccess.open(folder_path)
 	if dir == null:
 		return
 	var files: Array = []
@@ -813,6 +852,12 @@ static func _json_files(output_dir: String, relative: String, found: Array) -> v
 			found.append(relative.path_join(file_name))
 	for folder in folders:
 		_json_files(output_dir, relative.path_join(folder), found)
+
+
+## True when [param folder] is one Clean Up Leftovers never searches ([constant NEVER_SEARCHED]) or is
+## inside one, however it is spelled.
+static func _never_searched(folder: String) -> bool:
+	return NEVER_SEARCHED.any(func(place): return _canonical(folder) == _canonical(place) or _is_inside(folder, place))
 
 
 ## True for the name of a file only a sync's output folder, a build folder or a StoryFlow Editor

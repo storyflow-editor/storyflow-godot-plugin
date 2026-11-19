@@ -51,17 +51,19 @@ extends SceneTree
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
-##   C1 Leftovers are found by path anywhere in the output folder: script files that neither the
+##   C1 Leftovers are found anywhere in the output folder: StoryFlow script files that neither the
 ##      contents list nor the record names, and copies in its images, audio and media folders that no
 ##      current media path flattens to.
 ##   C2 Never a leftover: sidecars, the metadata, project.json, Godot's .import and .uid files, hidden
-##      files, files outside those shapes, what the record holds, another sync's output folder, a
-##      build folder or a StoryFlow Editor project inside the output folder, anything outside it.
-##      Sidecar names compare as the importer's sweep compares them, so the two never disagree.
+##      files, files outside those shapes, a .json that is no StoryFlow script, what the record holds,
+##      another sync's output folder, a build folder or a StoryFlow Editor project inside the output
+##      folder, anything outside it. Sidecar names compare as the importer's sweep compares them, so
+##      the two never disagree.
 ##   C3 Each reconciling sync counts the leftovers and names the command, in its report and the
 ##      dock; a sync that reconciles nothing counts none.
 ##   C4 A leftover script pairs with the one current script it shares a node id other than "0"
-##      with, and only the command pairs: a sync reads no script to count them.
+##      with, and only the command pairs: a sync reads the text of what it counts, never a current
+##      script.
 ##   C5 The clean up removes the chosen leftovers through the cleanup's removal path, keeps every
 ##      copy when a file that could name one can't be read, gives a removed paired script an alias and
 ##      leaves what is no longer a leftover alone.
@@ -72,6 +74,10 @@ extends SceneTree
 ##      then acts on the ticked ones alone; it waits while a game runs or files are imported.
 ##   C8 A record that can't be written is reported: the removed scripts' old paths find nothing, and
 ##      syncs still count the files left unticked.
+##   C9 After a sync from an older StoryFlow Editor, or one whose contents list can't be read, the
+##      dock says nothing can be told yet and asks for a sync from a newer StoryFlow Editor.
+##   C10 With the output folder at res://, res://addons and .godot are never searched and only
+##       StoryFlow scripts are leftovers: never an add-on's file nor the user's own JSON.
 ##
 ##   L1 A stale script in the output is not loaded at launch when project.json lists its contents.
 ##   L2 Nor when only the metadata lists the scripts (a build from an older StoryFlow Editor).
@@ -276,6 +282,8 @@ func _initialize() -> void:
 	_test_a_switch_leaves_the_other_projects_files_alone()
 	_test_the_dock_previews_before_it_removes()
 	_test_a_record_that_cant_be_written_is_reported()
+	_test_an_older_sync_asks_for_a_newer_one()
+	_test_an_output_at_the_project_root_offers_only_scripts()
 
 	_test_old_script_path_starts_the_moved_script()
 	_test_run_script_into_a_moved_script()
@@ -2290,19 +2298,21 @@ func _test_leftovers_are_found() -> void:
 	var paths := found.map(func(leftover): return leftover["path"])
 	_check("C1 each with its path in the output folder (got %s)" % [paths],
 		paths == ["act1/old/notes.json", "scripts/intro.json", "audio/old.mp3", "images/old.png", "media/old.bin"])
-	_check("C1 found by path alone: nothing is paired or looked into yet", found.all(func(leftover):
+	_check("C1 nothing is paired or looked into yet", found.all(func(leftover):
 		return leftover["paired_with"] == "" and leftover["used_by"] == [] and leftover["unreadable"] == ""))
 
 
-## C2: a leftover is a file of a shape syncs write that no sync accounts for. Nothing else ever is,
-## and nothing in a folder below the output folder that is another sync's output folder, a build
-## folder or a StoryFlow Editor project, nor anything outside it. Sidecar names are compared as the
-## importer's sweep compares them: the leftover scripts are exactly what the sweep would load.
+## C2: a leftover is a file of a shape syncs write that no sync accounts for, a script one only when
+## it is a StoryFlow script. Nothing else ever is, and nothing in a folder below the output folder
+## that is another sync's output folder, a build folder or a StoryFlow Editor project, nor anything
+## outside it. Sidecar names are compared as the importer's sweep compares them: the leftover scripts
+## are exactly what the sweep would load.
 func _test_what_is_never_a_leftover() -> void:
 	var build := _temp("c2/build")
 	var out := _temp("c2/out")
 	_export(build, {"scripts/main.json": MAIN_ID}, ["images/bg.png"])
 	_reconciled_sync(build, out)
+	# Each .json holds a real script, so only its own rule keeps it out
 	for relative in [
 		# Sidecars at the root and named like one deeper down
 		"global-variables.json", "character-index.json", "localization.json", "act1/characters.json", "act1/data-assets.json",
@@ -2315,8 +2325,8 @@ func _test_what_is_never_a_leftover() -> void:
 		"exports/build/project.json", "exports/build/scripts/y.json",
 		"sf/game.storyflow", "sf/dialogue-tags.json", "sf/content/data/z.json", "sf/build/scripts/main.json",
 	]:
-		_write_text(out.path_join(relative), "{}")
-	_write_text(_temp("c2/elsewhere").path_join("scripts/w.json"), "{}")
+		_write_text(out.path_join(relative), JSON.stringify(_script_json("")) if relative.get_extension() == "json" else "{}")
+	_write_text(_temp("c2/elsewhere").path_join("scripts/w.json"), JSON.stringify(_script_json("")))
 	var found := ReconcileScript.find_leftovers(out)
 	_check("C2 nothing a sync accounts for, and nothing of another shape or place, is a leftover (got %s)" % [_files_of(found)],
 		found.is_empty())
@@ -2327,6 +2337,18 @@ func _test_what_is_never_a_leftover() -> void:
 	_write_text(out.path_join(META_NAME), JSON.stringify(meta, "\t"))
 	found = ReconcileScript.find_leftovers(out)
 	_check("C2 a copy a current media path flattens to is no leftover, held or not (got %s)" % [_files_of(found)], found.is_empty())
+	# A .json that is no StoryFlow script never is one: the user's own JSON, a list, text that is no
+	# JSON, nodes that are a list, that lack the start node or whose "0" is no start. A real script
+	# beside them is.
+	var real := out.path_join("data/real.json")
+	_write_text(real, JSON.stringify(_script_json("")))
+	for not_a_script in [["settings.json", JSON.stringify({"volume": 3})], ["list.json", "[1, 2]"], ["garbled.json", "{ not json"],
+			["nodes_list.json", JSON.stringify({"nodes": ["0"]})], ["no_start.json", JSON.stringify({"nodes": {"1": {"type": "dialogue"}}})],
+			["other_start.json", JSON.stringify({"nodes": {"0": {"type": "dialogue"}}})]]:
+		_write_text(out.path_join("data").path_join(not_a_script[0]), not_a_script[1])
+	found = ReconcileScript.find_leftovers(out)
+	_check("C2 a .json that is no StoryFlow script is never a leftover, a real one beside it is (got %s)" % [_files_of(found)],
+		_files_of(found) == [real])
 
 	# The same files in a folder the importer sweeps, with no list of its scripts, and in an output
 	# folder whose contents list names none of them
@@ -2393,10 +2415,10 @@ func _check_the_leftovers_note(dock, build: String, out: String) -> void:
 
 
 ## C4: Clean Up Leftovers pairs each leftover script with the one current script it shares a node id
-## other than the start's "0" with, as a moved script keeps its node ids. One sharing only "0", one
-## sharing node ids with two current scripts and one that can't be read pair with none. A sync never
-## pairs: it reads no script file to count them, and records no alias for them. The stand-in read is
-## put back after, however the checks end.
+## other than the start's "0" with, as a moved script keeps its node ids. One sharing only "0" and one
+## sharing node ids with two current scripts pair with none. A sync never pairs: it reads the text of
+## the files it counts, to tell scripts from other JSON, and never a current script, and records no
+## alias for them. The stand-in read is put back after, however the checks end.
 func _test_leftover_scripts_pair_by_node_ids() -> void:
 	var real_read: Callable = ReconcileScript.read_text
 	_check_the_pairs(real_read)
@@ -2416,8 +2438,6 @@ func _check_the_pairs(real_read: Callable) -> void:
 	}
 	for path in bodies:
 		_write_text(out.path_join(path), JSON.stringify({"nodes": bodies[path], "connections": []}, "\t"))
-	_write_text(out.path_join("scripts/garbled.json"), "{ not json")
-	_write_text(out.path_join("scripts/listed_nodes.json"), JSON.stringify({"nodes": ["n_main"]}))
 
 	var reads: Array = []
 	ReconcileScript.read_text = func(path: String):
@@ -2425,9 +2445,9 @@ func _check_the_pairs(real_read: Callable) -> void:
 		return real_read.call(path)
 	var report := _reconciled_sync(build, out)
 	ReconcileScript.read_text = real_read
-	_check("C4 [setup] a sync counts the five (got %s)" % report.get("leftovers"), report.get("leftovers") == 5)
-	_check("C4 a sync reads no script to count them, so it never pairs (read %s)" % [reads],
-		not reads.any(func(path): return str(path).get_extension().to_lower() == "json"))
+	_check("C4 [setup] a sync counts the three (got %s)" % report.get("leftovers"), report.get("leftovers") == 3)
+	_check("C4 a sync reads the text of what it counts and never a current script, so it never pairs (read %s)" % [reads],
+		_sorted(reads) == _sorted(bodies.keys().map(func(path): return out.path_join(path))))
 	_check("C4 and records no alias for them (got %s)" % [_read_meta(out).get("script_aliases")],
 		_read_meta(out).get("script_aliases") == {})
 	_check("C4 and leaves them where they are", bodies.keys().all(func(path): return FileAccess.file_exists(out.path_join(path))))
@@ -2441,10 +2461,6 @@ func _check_the_pairs(real_read: Callable) -> void:
 		pairs.get("scripts/start_only.json") == "")
 	_check("C4 one sharing node ids with two current scripts pairs with none (got %s)" % pairs.get("scripts/both.json"),
 		pairs.get("scripts/both.json") == "")
-	_check("C4 one that can't be read pairs with none (got %s)" % pairs.get("scripts/garbled.json"),
-		pairs.get("scripts/garbled.json") == "")
-	_check("C4 nor one whose nodes are not a set of nodes (got %s)" % pairs.get("scripts/listed_nodes.json"),
-		pairs.get("scripts/listed_nodes.json") == "")
 
 
 ## C5: the clean up takes each chosen leftover the way a sync removes a file it owns: to the trash with
@@ -2741,6 +2757,85 @@ func _check_a_record_that_cant_be_written(dock, out: String) -> void:
 		shown.contains("Could not write %s, so the old paths of the removed scripts find nothing." % out.path_join(META_NAME)))
 	_check("C8 and that syncs still count the files left unticked",
 		shown.contains("so syncs still count the files left unticked.") and not shown.contains("Left 2 files alone"))
+
+
+## C9: a build from an older StoryFlow Editor lists no contents, so after its sync nothing tells the
+## output folder's files from leftovers. Clean Up Leftovers says so and asks for one sync from a newer
+## StoryFlow Editor first, and says why too when the contents list is there but can't be read. It
+## shows no preview either way. The real dock is driven.
+func _test_an_older_sync_asks_for_a_newer_one() -> void:
+	var made := _with_leftovers("c9")
+	_export_nodes(made[0], _current_story(), ["images/bg.png"], false)
+	_reconciled_sync(made[0], made[1])
+	_with_dock(_check_an_older_sync_asks_for_a_newer_one.bind(made[1]))
+
+
+func _check_an_older_sync_asks_for_a_newer_one(dock, out: String) -> void:
+	dock._output_path_edit.text = out
+	dock._on_clean_up_pressed()
+	_check("C9 after a sync from an older StoryFlow Editor it says so and asks for a newer one (got %s)" % dock._report_label.text,
+		dock._report_label.text == "The last sync to %s came from an older StoryFlow Editor, so its files can't be told from leftovers. Sync once from a newer StoryFlow Editor, then press Clean Up Leftovers... again." % out)
+	_check("C9 and shows no preview", not dock._leftovers_dialog.visible)
+
+	var project_file := out.path_join("project.json")
+	var project_json: Dictionary = JSON.parse_string(_read_text(project_file))
+	project_json["contents"] = {"scripts": "none"}
+	_write_text(project_file, JSON.stringify(project_json, "\t"))
+	dock._on_clean_up_pressed()
+	_check("C9 a contents list that can't be read is said too (got %s)" % dock._report_label.text,
+		dock._report_label.text == "The contents list the last sync to %s published can't be read (it is not an object with a scripts list and a media list), so its files can't be told from leftovers. Sync again from StoryFlow Editor, then press Clean Up Leftovers... again." % out)
+	_check("C9 and shows no preview either", not dock._leftovers_dialog.visible)
+
+
+## C10: with the output folder set to res:// itself, the whole project is in it. Only StoryFlow
+## scripts are leftovers there: res://addons is never searched, so an add-on's file is never one even
+## shaped like a script, and the user's own JSON never is one, while a real leftover script is. This
+## writes project.json and the metadata at res://, so it runs only when res:// holds neither, and
+## removes everything it wrote after, however the checks end.
+func _test_an_output_at_the_project_root_offers_only_scripts() -> void:
+	var root_files := ["res://project.json", "res://" + META_NAME]
+	if root_files.any(func(file): return FileAccess.file_exists(file)):
+		_check("C10 [setup] res:// holds no project.json or metadata of its own to put at risk", false)
+		return
+	var stamp := _inside_root.get_file().trim_prefix("_live_sync_reconcile_tmp_")
+	var mine := "res://_sf_leftovers_test_%s" % stamp
+	var add_on := "res://addons/_sf_leftovers_test_%s" % stamp
+	_check_an_output_at_the_project_root(mine, add_on)
+	for file in root_files:
+		DirAccess.remove_absolute(_global(file))
+	_rm_rf(_global(mine))
+	_rm_rf(_global(add_on))
+	_check("C10 everything it wrote at res:// is gone", not root_files.any(func(file): return FileAccess.file_exists(file))
+		and not DirAccess.dir_exists_absolute(_global(mine)) and not DirAccess.dir_exists_absolute(_global(add_on)))
+
+
+func _check_an_output_at_the_project_root(mine: String, add_on: String) -> void:
+	var current := mine.path_join("current.json")
+	var leftover := mine.path_join("old.json")
+	var users_own := mine.path_join("settings.json")
+	var add_on_file := add_on.path_join("data.json")
+	_write_text(current, JSON.stringify(_script_json(MAIN_ID)))
+	_write_text(leftover, JSON.stringify(_script_json("")))
+	_write_text(users_own, JSON.stringify({"volume": 3}))
+	_write_text(add_on_file, JSON.stringify(_script_json("")))
+	_write_text("res://project.json", JSON.stringify({"projectId": PROJECT_ID,
+		"contents": {"scripts": [{"path": current.trim_prefix("res://"), "id": MAIN_ID}], "media": []}}))
+	_write_text("res://" + META_NAME, JSON.stringify({"script_paths": [current.trim_prefix("res://").trim_suffix(".json")]}))
+	var found := _files_of(ReconcileScript.find_leftovers("res://"))
+	_check("C10 a real leftover script is one (got %s)" % [found], found.has(leftover))
+	_check("C10 the current script is not", not found.has(current))
+	_check("C10 the user's own JSON never is", not found.has(users_own))
+	_check("C10 nor an add-on's file, even one shaped like a script: res://addons is never searched", not found.has(add_on_file))
+	_check("C10 nor anything in .godot", not found.any(func(file): return file.begins_with("res://.godot")))
+
+	# An output folder inside res://addons, as a sync set to one would leave it: nothing there is
+	# searched either
+	var synced := add_on.path_join("synced")
+	_write_text(synced.path_join("project.json"), JSON.stringify({"projectId": PROJECT_ID, "contents": {"scripts": [], "media": []}}))
+	_write_text(synced.path_join(META_NAME), JSON.stringify({"script_paths": []}))
+	_write_text(synced.path_join("old.json"), JSON.stringify(_script_json("")))
+	var inside := _files_of(ReconcileScript.find_leftovers(synced))
+	_check("C10 an output folder inside res://addons has no leftovers at all (got %s)" % [inside], inside.is_empty())
 
 
 # =============================================================================

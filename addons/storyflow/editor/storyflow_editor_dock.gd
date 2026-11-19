@@ -270,13 +270,17 @@ func _on_import_pressed() -> void:
 ## Clean Up Leftovers: preview what syncs from before the ownership record left in the output folder,
 ## each with its path, kind, what uses it and its pair, ticked to go. Nothing is removed until the
 ## preview is confirmed ([method _on_leftovers_confirmed]). Waits while a game runs from the editor or
-## Godot imports files.
+## Godot imports files, and says when the last sync can't tell its files from leftovers.
 func _on_clean_up_pressed() -> void:
 	var busy: String = _busy_reason.call()
 	if not busy.is_empty():
 		_report_label.text = busy
 		return
 	_leftovers_output = _get_output_dir()
+	var unknown := StoryFlowReconcileScript.why_leftovers_are_unknown(_leftovers_output)
+	if not unknown.is_empty():
+		_report_label.text = unknown
+		return
 	var leftovers := StoryFlowReconcileScript.preview_leftovers(_leftovers_output)
 	if leftovers.is_empty():
 		_report_label.text = "Clean Up Leftovers found nothing to clean up in %s." % _leftovers_output
