@@ -74,8 +74,10 @@ var _content_dir: String = ""
 ##
 ## Nothing runs when the build and output folders are the same folder, as on every launch, and the
 ## record stays as it was. An import with errors removes nothing and leaves the record as the
-## importer kept it. A build the planner skips, and one lacking a script its contents list, remove
-## nothing and keep the record as the last reconciled sync wrote it.
+## importer kept it. A build the planner skips, one that lists its contents without
+## character-index.json or data-assets.json, one whose skippedSources lists files StoryFlow Editor
+## could not read and one lacking a script its contents list remove nothing and keep the record as
+## the last reconciled sync wrote it.
 func after_import(importer: ImporterScript, project, build_dir: String, output_dir: String) -> Dictionary:
 	var report := _new_report()
 	_previous_meta = importer.get_previous_meta().duplicate(true)
@@ -89,6 +91,25 @@ func after_import(importer: ImporterScript, project, build_dir: String, output_d
 	var contents := importer.get_build_contents()
 	if not contents["error"].is_empty():
 		return _not_reconciled(report, "The build's contents list can't be read (%s), so this sync removed nothing. Export again from StoryFlow Editor." % contents["error"])
+	if contents["has_contents"]:
+		# Every export that lists its contents writes both before project.json: without one the build
+		# would read as having no characters or no Data Assets
+		var missing := PackedStringArray()
+		for sidecar in ["character-index.json", "data-assets.json"]:
+			if not FileAccess.file_exists(build_dir.path_join(sidecar)):
+				missing.append(sidecar)
+		if not missing.is_empty():
+			_keep_previous_record(output_dir)
+			return _not_reconciled(report, "The build is incomplete, so this sync removed nothing: %s %s missing. Export again from StoryFlow Editor." % [
+				" and ".join(missing), "is" if missing.size() == 1 else "are"])
+		# What StoryFlow Editor could not read is missing from the build, so its items would read as deleted
+		var skipped: Array = contents["skipped_sources"]
+		if not skipped.is_empty():
+			_keep_previous_record(output_dir)
+			if skipped.size() == 1:
+				return _not_reconciled(report, "StoryFlow Editor skipped %s because it could not read it, so this sync removed nothing. Fix that file in StoryFlow Editor, then sync again." % skipped[0])
+			return _not_reconciled(report, "StoryFlow Editor skipped %s and %s because it could not read them, so this sync removed nothing. Fix them in StoryFlow Editor, then sync again." % [
+				skipped[0], _more_files(skipped.size() - 1, "file")])
 
 	_build = {
 		"project_id": contents["project_id"],
@@ -161,6 +182,11 @@ func apply(plan: Dictionary, output_dir: String) -> Dictionary:
 
 static func _new_report() -> Dictionary:
 	return {"moved": [], "removed": [], "kept": [], "released": [], "aliased": [], "not_reconciled": "", "leftovers": 0}
+
+
+## "1 more file", "2 more files": [param count] more of [param noun].
+static func _more_files(count: int, noun: String) -> String:
+	return "%d more %s" % [count, noun if count == 1 else noun + "s"]
 
 
 static func _not_reconciled(report: Dictionary, why: String) -> Dictionary:

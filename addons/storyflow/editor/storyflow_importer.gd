@@ -452,16 +452,19 @@ static func is_sidecar(relative: String) -> bool:
 
 ## What a build's parsed project file says about the build, read without ever
 ## failing: [code]{ project_id, modified, data_only, has_contents, error, scripts,
-## media }[/code].
+## media, skipped_sources }[/code].
 ##
 ## A build from an older StoryFlow Editor has no contents list, whatever else it
 ## lacks: [code]has_contents[/code] is false. A list that is there is read whole or
-## not at all: when it can't be, [code]error[/code] says why and [code]scripts[/code]
-## and [code]media[/code] stay empty. [code]scripts[/code] holds
-## [code]{ path, id }[/code] for each listed script file and [code]media[/code] each
-## listed media path, all as written. Judging the ids is the reconcile's, so an id
-## that is not text reads as none. [code]data_only[/code] is true only for a build
-## that says it holds no media.
+## not at all: when it can't be, [code]error[/code] says why and [code]scripts[/code],
+## [code]media[/code] and [code]skipped_sources[/code] stay empty. [code]scripts[/code]
+## holds [code]{ path, id }[/code] for each listed script file and [code]media[/code]
+## each listed media path, all as written. Judging the ids is the reconcile's, so an
+## id that is not text reads as none. [code]data_only[/code] is true only for a build
+## that says it holds no media. [code]skipped_sources[/code] lists, as written, the
+## sources StoryFlow Editor could not read as it exported the build (skippedSources):
+## none when the key is missing or empty, and read with the contents list, so a
+## skippedSources that is not a list of paths makes the list unreadable.
 static func read_build_contents(project_json: Dictionary) -> Dictionary:
 	var project_id = project_json.get("projectId")
 	var metadata = project_json.get("metadata")
@@ -475,6 +478,7 @@ static func read_build_contents(project_json: Dictionary) -> Dictionary:
 		"error": "",
 		"scripts": [],
 		"media": [],
+		"skipped_sources": [],
 	}
 	if not read["has_contents"]:
 		return read
@@ -497,8 +501,19 @@ static func read_build_contents(project_json: Dictionary) -> Dictionary:
 			read["error"] = "a media entry in it is not a path"
 			return read
 		media.append(path)
+	var skipped = project_json.get("skippedSources")
+	if typeof(skipped) == TYPE_NIL:
+		skipped = []
+	if not skipped is Array:
+		read["error"] = "its skippedSources is not a list of paths"
+		return read
+	for source in skipped:
+		if not source is String or source.is_empty():
+			read["error"] = "a file in its skippedSources is not a path"
+			return read
 	read["scripts"] = scripts
 	read["media"] = media
+	read["skipped_sources"] = skipped.duplicate()
 	return read
 
 

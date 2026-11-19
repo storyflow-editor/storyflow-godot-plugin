@@ -50,6 +50,10 @@ extends SceneTree
 ##       names is listed and never touched.
 ##   R20 A script named like a sidecar in a folder below the root is a script: synced, recorded,
 ##       loaded at launch and removed once deleted. Sidecars are only at the root.
+##   R21 A build that lists its contents without character-index.json or data-assets.json is torn:
+##       it imports, reconciles nothing, keeps the record and names the missing file.
+##   R22 A build whose skippedSources lists files StoryFlow Editor could not read reconciles nothing,
+##       naming the first and how many more; an empty list skips nothing.
 ##
 ## Syncs from before the ownership record left files no sync can tell apart by itself. The editor's
 ## Clean Up Leftovers finds them, previews them and cleans up those the user ticks:
@@ -278,6 +282,8 @@ func _initialize() -> void:
 	_test_unreadable_files_keep_media()
 	_test_only_files_where_syncs_write_them_go()
 	_test_scripts_named_like_sidecars_are_scripts()
+	_test_a_torn_build_reconciles_nothing()
+	_test_skipped_sources_reconcile_nothing()
 
 	_test_leftovers_are_found()
 	_test_what_is_never_a_leftover()
@@ -2365,6 +2371,77 @@ func _test_scripts_named_like_sidecars_are_scripts() -> void:
 		FileAccess.file_exists(out.path_join("characters.json")) and FileAccess.file_exists(out.path_join("data-assets.json")))
 
 
+## R21: every export that lists its contents writes character-index.json and data-assets.json before
+## project.json, so a build that lists its contents without one of them is torn: it would read as
+## having no characters or no Data Assets. It imports as before, reconciles nothing, keeps the record
+## and names what is missing. With both there, the next sync reconciles.
+func _test_a_torn_build_reconciles_nothing() -> void:
+	var build := _temp("r21/build")
+	var out := _temp("r21/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	var record := _record_of(_read_meta(out))
+
+	for missing in [["character-index.json"], ["data-assets.json"], ["character-index.json", "data-assets.json"]]:
+		_export(build, {"scripts/main.json": MAIN_ID})
+		for name in missing:
+			DirAccess.remove_absolute(build.path_join(name))
+		var named := " and ".join(PackedStringArray(missing))
+		_check_not_reconciled("R21 a build without %s" % named, build, out, record,
+			"The build is incomplete, so this sync removed nothing: %s %s missing. Export again from StoryFlow Editor." % [
+				named, "is" if missing.size() == 1 else "are"])
+
+	_export(build, {"scripts/main.json": MAIN_ID})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R21 with both there the sync reconciles: the deleted script goes (got %s)" % [_trashed],
+		report.get("not_reconciled") == "" and _trashed == [_global(out.path_join("scripts/old.json"))])
+
+
+## R22: StoryFlow Editor lists the sources it could not read as it exported (an unreadable character,
+## Data Asset, UI document or global-variables.json) under project.json's skippedSources, and the build
+## lacks what they held. Such a sync imports as before, reconciles nothing, keeps the record, names the
+## first file and how many more, and says to fix it in StoryFlow Editor. An empty list, like none,
+## skips nothing. The list is read with the contents list: whole, or not at all.
+func _test_skipped_sources_reconcile_nothing() -> void:
+	var build := _temp("r22/build")
+	var out := _temp("r22/out")
+	_export(build, {"scripts/main.json": MAIN_ID, "scripts/old.json": OLD_ID})
+	_reconciled_sync(build, out)
+	var record := _record_of(_read_meta(out))
+
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, {"skippedSources": ["characters/hero.sfc"]})
+	_check_not_reconciled("R22 one source skipped", build, out, record,
+		"StoryFlow Editor skipped characters/hero.sfc because it could not read it, so this sync removed nothing. Fix that file in StoryFlow Editor, then sync again.")
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, {"skippedSources": ["characters/hero.sfc", "global-variables.json"]})
+	_check_not_reconciled("R22 two sources skipped", build, out, record,
+		"StoryFlow Editor skipped characters/hero.sfc and 1 more file because it could not read them, so this sync removed nothing. Fix them in StoryFlow Editor, then sync again.")
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true,
+		{"skippedSources": ["characters/hero.sfc", "global-variables.json", "ui/menu.sfui"]})
+	_check_not_reconciled("R22 three sources skipped", build, out, record,
+		"StoryFlow Editor skipped characters/hero.sfc and 2 more files because it could not read them, so this sync removed nothing. Fix them in StoryFlow Editor, then sync again.")
+
+	# Reading the list
+	var contents := {"scripts": [{"path": "scripts/main.json", "id": MAIN_ID}], "media": []}
+	for row in [["no list", {"contents": contents}, []], ["an empty list", {"contents": contents, "skippedSources": []}, []],
+			["a null list", {"contents": contents, "skippedSources": null}, []],
+			["a list of paths", {"contents": contents, "skippedSources": ["data/table.sfd", "ui/menu.sfui"]}, ["data/table.sfd", "ui/menu.sfui"]]]:
+		var read := ImporterScript.read_build_contents(row[1])
+		_check("R22 %s reads as the sources skipped (got %s)" % [row[0], read.get("skipped_sources")],
+			read.get("skipped_sources") == row[2] and read["error"] == "" and read["scripts"].size() == 1)
+	for broken in [{"contents": contents, "skippedSources": "ui/menu.sfui"}, {"contents": contents, "skippedSources": [5]},
+			{"contents": contents, "skippedSources": [""]}, {"contents": contents, "skippedSources": {"a": "b"}}]:
+		var read := ImporterScript.read_build_contents(broken)
+		_check("R22 %s can't be read, so the build reads as one whose contents can't be read" % JSON.stringify(broken),
+			read["error"] != "" and read["scripts"].is_empty() and read.get("skipped_sources") == [])
+
+	_export(build, {"scripts/main.json": MAIN_ID}, [], true, {"skippedSources": []})
+	_trashed.clear()
+	var report := _reconciled_sync(build, out)
+	_check("R22 an empty list skips nothing: the sync reconciles (got %s)" % [_trashed],
+		report.get("not_reconciled") == "" and _trashed == [_global(out.path_join("scripts/old.json"))])
+
+
 # =============================================================================
 # Leftovers from syncs before the ownership record
 # =============================================================================
@@ -3450,9 +3527,10 @@ func _inside(relative: String) -> String:
 
 ## Export a build into [param build] as StoryFlow Editor does: the folder cleared first, a file
 ## per script of [param scripts] (build path -> id) with the first one using each path of
-## [param media], each media file, the sidecars and project.json last, with the project id and the
-## contents list. [param manifest] false writes what an older StoryFlow Editor exported: no ids,
-## no project id and no contents list. [param extra] is merged into project.json.
+## [param media], each media file, the sidecars (characters.json, character-index.json and
+## data-assets.json) and project.json last, with the project id and the contents list.
+## [param manifest] false writes what an older StoryFlow Editor exported: no ids, no project id and
+## no contents list. [param extra] is merged into project.json.
 func _export(build: String, scripts: Dictionary, media: Array = [], manifest: bool = true, extra: Dictionary = {}) -> void:
 	_rm_rf(build)
 	DirAccess.make_dir_recursive_absolute(build)
@@ -3470,6 +3548,7 @@ func _export(build: String, scripts: Dictionary, media: Array = [], manifest: bo
 	for i in media.size():
 		_write_png(build.path_join(media[i]), Color(0.2 * (i + 1), 0.4, 0.6))
 	_write_text(build.path_join("characters.json"), JSON.stringify({"characters": {}, "strings": {}}))
+	_write_text(build.path_join("character-index.json"), JSON.stringify({"schemaVersion": "1", "characters": {}}))
 	_write_text(build.path_join("data-assets.json"), JSON.stringify({"dataAssets": {}}))
 
 	var project := {
