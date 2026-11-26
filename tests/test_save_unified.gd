@@ -432,6 +432,8 @@ func _test_character_name_and_image() -> void:
 	_manager.reset_all_state()
 	var hero: CharacterScript = _manager.get_runtime_character(HERO_PATH)
 	hero.character_name = "The Warden"
+	# What a story's Name write sets beside the text: an authored name would load as the project's.
+	hero.name_is_literal = true
 	hero.image_key = "portraits/warden_angry.png"
 	_check("save writes a slot", _manager.save_to_slot("char_fields"))
 
