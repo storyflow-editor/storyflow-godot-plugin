@@ -846,7 +846,7 @@ static func _node_ids(file: String) -> Array:
 	return ids
 
 
-## The StoryFlow script the file text [param text] holds, as StoryFlow Editor exports one: a JSON
+## The StoryFlow Editor script the file text [param text] holds, as StoryFlow Editor exports one: a JSON
 ## object whose nodes are an object holding node "0", the start. Empty for any other JSON, for text
 ## that is no JSON and for null, a file that could not be read. The importer itself takes any JSON
 ## object for a script file, so this is what tells a leftover script from the user's own JSON.
