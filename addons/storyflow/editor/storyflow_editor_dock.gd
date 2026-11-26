@@ -417,7 +417,7 @@ func _on_ws_disconnected() -> void:
 	connection_state_changed.emit(false)
 
 
-## Returns true if currently connected to the StoryFlow editor.
+## Returns true if currently connected to StoryFlow Editor.
 func is_connected_to_editor() -> bool:
 	return _ws_sync != null and _ws_sync.is_connected_to_editor()
 

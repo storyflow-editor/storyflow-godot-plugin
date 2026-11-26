@@ -409,7 +409,7 @@ func get_localization() -> StoryFlowLocalization:
 	return _localization
 
 
-## Switch the language every StoryFlow string is read in. True when the game is now reading
+## Switch the language every StoryFlow Editor string is read in. True when the game is now reading
 ## [param language_code].
 ##
 ## AN UNKNOWN OR EMPTY CODE IS A NO-OP: it warns, changes nothing and returns false. Falling back
@@ -461,7 +461,7 @@ func set_language(language_code: String) -> bool:
 	return true
 
 
-## The language code every StoryFlow string is currently read in. The loaded project's source
+## The language code every StoryFlow Editor string is currently read in. The loaded project's source
 ## language until set.
 func get_language() -> String:
 	return _localization.active_language

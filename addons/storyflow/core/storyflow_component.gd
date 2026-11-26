@@ -25,9 +25,9 @@ const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariableChangeInfo = preload("res://addons/storyflow/core/storyflow_variable_change_info.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Main runtime component for executing StoryFlow dialogues.
+## Main runtime component for executing StoryFlow Editor dialogues.
 ##
-## Add this node to any scene that should run StoryFlow scripts. Configure
+## Add this node to any scene that should run StoryFlow Editor scripts. Configure
 ## the [member script_path] in the Inspector, then call [method start_dialogue]
 ## to begin execution.
 ##
@@ -226,7 +226,7 @@ func start_dialogue_with_script(path: String) -> void:
 
 	var project: StoryFlowProject = mgr.get_project()
 	if not project:
-		_report_error("No StoryFlow project loaded. Import a project or set it via StoryFlowRuntime.")
+		_report_error("No StoryFlow Editor project loaded. Import a project or set it via StoryFlowRuntime.")
 		return
 
 	var script_asset: StoryFlowScript = project.get_storyflow_script(path)

@@ -9,7 +9,7 @@ const StoryFlowProject = preload("res://addons/storyflow/core/storyflow_project.
 const StoryFlowScript = preload("res://addons/storyflow/core/storyflow_script.gd")
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
-## JSON importer for StoryFlow project and script files exported by the
+## JSON importer for StoryFlow Editor project and script files exported by the
 ## StoryFlow Editor.  Reads the build directory structure, creates
 ## StoryFlowProject / StoryFlowScript / StoryFlowCharacter resources and
 ## optionally copies media assets into the Godot project.
@@ -112,7 +112,7 @@ func get_previous_meta() -> Dictionary:
 func get_build_contents() -> Dictionary:
 	return _build_contents
 
-## Import a full StoryFlow project from an exported build directory.
+## Import a full StoryFlow Editor project from an exported build directory.
 ##
 ## [param build_dir] Absolute path to the build folder (contains project.storyflow).
 ## [param output_dir] Godot res:// path where imported resources will be saved.
@@ -794,7 +794,7 @@ func import_project_from_json(project_json: Dictionary) -> StoryFlowProject:
 	return project
 
 
-## Import a single StoryFlow script from parsed JSON data.
+## Import a single StoryFlow Editor script from parsed JSON data.
 ##
 ## [param json_data] The parsed Dictionary from a script JSON file.
 ## Returns the imported [StoryFlowScript], or [code]null[/code] on failure.

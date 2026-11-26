@@ -51,7 +51,7 @@ var languages: Array = []
 ## the sidecar. Empty for a project with no localization.json.
 var tables: Dictionary = {}
 
-## The language every StoryFlow string is currently read in - the PLAYER'S choice, not project
+## The language every StoryFlow Editor string is currently read in - the PLAYER'S choice, not project
 ## content. "en" before a project is loaded, which is what every pre-localization export's strings
 ## are keyed by; [method install_from_project] then points it at the project's source language
 ## unless the player already chose a language the new project also carries.

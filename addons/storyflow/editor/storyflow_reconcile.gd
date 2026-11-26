@@ -630,7 +630,7 @@ static func leftovers_note(count: int) -> String:
 
 
 ## What syncs from before the ownership record left in [param output_dir], which no sync can
-## attribute: every StoryFlow script file anywhere in it ([method _script_in]) that is no sidecar at
+## attribute: every StoryFlow Editor script file anywhere in it ([method _script_in]) that is no sidecar at
 ## its root and that the contents list of the build the last sync published does not name, then,
 ## when the output folder is a dedicated one, every file in its images, audio and media folders that
 ## no current media path flattens to. Neither is a file the record holds or leaves alone or an image
@@ -837,7 +837,7 @@ static func _pair_scripts(leftovers: Array, output_dir: String) -> void:
 
 
 ## The ids of the nodes of the script file [param file], but the start's "0": none when it can't be
-## read or is no StoryFlow script.
+## read or is no StoryFlow Editor script.
 static func _node_ids(file: String) -> Array:
 	var ids: Array = []
 	for id in _script_in(read_text.call(file)).get("nodes", {}):

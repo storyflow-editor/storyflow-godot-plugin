@@ -8,7 +8,7 @@ const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_d
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Reads and writes the UNIFIED StoryFlow state format shared by the Unreal, Unity and Godot
+## Reads and writes the UNIFIED StoryFlow Editor state format shared by the Unreal, Unity and Godot
 ## plugins, and still reads the LEGACY Godot-only format every save written before v1.3.0 is in.
 ##
 ## SHAPE AUTHORITY: storyflow-unity's Runtime/Utilities/StoryFlowStateSerializer.cs and the

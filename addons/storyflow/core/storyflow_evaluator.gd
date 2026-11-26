@@ -12,7 +12,7 @@ const StoryFlowNodeRuntimeState = preload("res://addons/storyflow/core/storyflow
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Evaluator for StoryFlow node graph expressions.
+## Evaluator for StoryFlow Editor node graph expressions.
 ##
 ## Evaluators retrieve data from nodes WITHOUT executing them.
 ## They recursively resolve input connections to compute values.
