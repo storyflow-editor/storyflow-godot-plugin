@@ -112,7 +112,7 @@ static func load_from_slot(slot_name: String, data_asset_seed: Dictionary = {}) 
 			"global_variables": _deserialize_variables(_as_dict(parsed.get("global_variables"))),
 			# The legacy arm hands back `path -> vars`; wrap it so the manager's restore code
 			# has one shape to handle. A legacy character record carries no name or image —
-			# their absence is what the manager reads as "keep the current ones".
+			# their absence is what the manager reads as "keep the project's ones".
 			"runtime_characters": _wrap_legacy_characters(_deserialize_characters(_as_dict(parsed.get("runtime_characters")))),
 			"used_once_only_options": _deserialize_once_only(_as_array(parsed.get("used_once_only_options"))),
 			# A legacy save predates .sfd entirely. Replace-on-load with an empty table is the
@@ -512,8 +512,8 @@ static func _bare_value_to_json(value: StoryFlowVariant, declaration: Dictionary
 ##
 ## A record whose type NAME this engine does not know is SKIPPED rather than failing the whole
 ## document — that includes the "None" the other engines can emit. The manager applies only the
-## VALUES from what comes back, so a skipped record leaves its variable at the state it already
-## had, which is the same outcome as an absent record.
+## VALUES from what comes back, so a skipped record leaves its variable at the project's value,
+## which is the same outcome as an absent record.
 static func _unified_variables_from_json(data) -> Dictionary:
 	var result := {}
 	if not data is Dictionary:
@@ -611,7 +611,7 @@ static func _map_entries_from_json(token, key_type: StoryFlowTypes.VariableType,
 ## Character records back into `path -> { "name", "image", "variables" }`.
 ##
 ## name and image are RUNTIME VALUES and are carried only when the document actually has them;
-## their absence is what the manager reads as "keep the current ones", which is how a legacy
+## their absence is what the manager reads as "keep the project's ones", which is how a legacy
 ## save (which never had them) restores correctly through the same code path.
 static func _unified_characters_from_json(data) -> Dictionary:
 	var result := {}
@@ -738,6 +738,51 @@ static func _saved_scalar_matches(raw, declared: int, options: Array) -> bool:
 	return false
 
 
+## Whether a saved global or character variable record (either dialect, as the readers below hand
+## it back) can stand in for the project's [param declaration]: the same type, array flag and map
+## key and value types (what the HTML runtime's mergeSavedVariables compares), and every enum value
+## one of the declaration's options, the rule [method _saved_scalar_matches] applies to the overlay.
+## A declaration that lists no options takes any value. The manager keeps the project's value
+## wherever this says no, which is how a save outlives a variable whose type changed since.
+static func saved_value_fits(saved: Dictionary, declaration: Dictionary) -> bool:
+	var value = saved.get("value", null)
+	if not value is StoryFlowVariant:
+		return false
+	var declared: int = declaration.get("type", StoryFlowTypes.VariableType.NONE)
+	if int(saved.get("type", StoryFlowTypes.VariableType.NONE)) != declared:
+		return false
+	var declared_array := _record_is_array(declaration)
+	if _record_is_array(saved) != declared_array:
+		return false
+	if declared == StoryFlowTypes.VariableType.MAP:
+		var key_type: int = declaration.get("key_type", StoryFlowTypes.VariableType.STRING)
+		var value_type: int = declaration.get("value_type", StoryFlowTypes.VariableType.STRING)
+		if int(saved.get("key_type", StoryFlowTypes.VariableType.STRING)) != key_type \
+				or int(saved.get("value_type", StoryFlowTypes.VariableType.STRING)) != value_type:
+			return false
+		var entries: Dictionary = value.get_map()
+		for key in entries:
+			if key_type == StoryFlowTypes.VariableType.ENUM and not _is_enum_option(str(key), declaration.get("key_enum_values", [])):
+				return false
+			var entry = entries[key]
+			if value_type == StoryFlowTypes.VariableType.ENUM \
+					and not (entry is StoryFlowVariant and _is_enum_option(entry.get_string(), declaration.get("value_enum_values", []))):
+				return false
+		return true
+	if declared != StoryFlowTypes.VariableType.ENUM:
+		return true
+	if declared_array:
+		for element in value.get_array():
+			if not (element is StoryFlowVariant and _is_enum_option(element.get_string(), declaration.get("enum_values", []))):
+				return false
+		return true
+	return _is_enum_option(value.get_string(), declaration.get("enum_values", []))
+
+
+static func _is_enum_option(value: String, options) -> bool:
+	return not options is Array or options.is_empty() or options.has(value)
+
+
 
 # =============================================================================
 # Deserialization: the LEGACY arm — FROZEN
@@ -750,7 +795,7 @@ static func _saved_scalar_matches(raw, declared: int, options: Array) -> bool:
 # =============================================================================
 
 ## The legacy character table (`path -> vars`) in the shared restore shape. No name or image:
-## the legacy writer never persisted either, and their absence means "keep the current ones".
+## the legacy writer never persisted either, and their absence means "keep the project's ones".
 static func _wrap_legacy_characters(by_path: Dictionary) -> Dictionary:
 	var result := {}
 	for path in by_path:

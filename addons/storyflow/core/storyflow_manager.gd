@@ -545,11 +545,15 @@ func save_to_slot(slot_name: String) -> bool:
 ##
 ## THE FOUR SECTIONS SPLIT INTO TWO KINDS, and the split is deliberate:
 ##
-##  - GLOBALS and CHARACTERS take VALUES onto the records the project already declares. The
-##    declaration is the project's to own: enum value lists, the input/output flags and the map
-##    K/V metadata all come from the import and none of them are state a save has any business
-##    rewriting. A save that predates a newly added variable therefore leaves it alone instead of
-##    deleting it, and an id the project no longer declares is dropped.
+##  - GLOBALS and CHARACTERS start from the project's values, as a new game has them, and take the
+##    save's VALUES onto the records the project declares: the way the HTML runtime, the Unreal
+##    plugin and the Unity plugin load them. The declaration is the project's to own: enum value
+##    lists, the input/output flags and the map K/V metadata all come from the import and none of
+##    them are state a save has any business rewriting. So a variable or character added since the
+##    save keeps its project value rather than this session's, an id the project no longer
+##    declares is dropped, and a saved value that no longer fits its declaration (another type,
+##    array flag or map K/V type, or an enum option the declaration has lost) leaves the project's
+##    value in place. A character name the save marks as authored keeps the project's name.
 ##  - ONCE-ONLY OPTIONS and the .sfd OVERLAY are REPLACED wholesale. Each is one complete SET
 ##    rather than a collection of independent entries: an option key absent from the save means
 ##    the player has not used it, and an overlay entry absent from the save means that variable
@@ -581,33 +585,56 @@ func load_from_slot(slot_name: String) -> bool:
 	if data.is_empty():
 		return false
 
-	# Global variables: values only, onto the records already there.
+	# The project's values first, in place, so whatever the save does not carry is what a new game
+	# has rather than what this session left behind.
+	_restore_project_values_in_place()
+
+	# Global variables: values only, onto the records the project declares.
 	var saved_globals: Dictionary = data.get("global_variables", {})
 	for var_id in saved_globals:
-		if _global_variables.has(var_id):
-			_global_variables[var_id]["value"] = saved_globals[var_id].get("value", null)
+		var declaration = _global_variables.get(var_id)
+		if not declaration is Dictionary:
+			# Quiet, like the overlay's dropped variable: the expected residue of a deleted one.
+			print_verbose("[StoryFlow] Save load dropped global variable '%s' - the project no longer declares it" % var_id)
+			continue
+		if not StoryFlowSaveData.saved_value_fits(saved_globals[var_id], declaration):
+			print_verbose("[StoryFlow] Save load kept the project's value of global variable '%s' - the saved value no longer fits it" % declaration.get("name", var_id))
+			continue
+		declaration["value"] = saved_globals[var_id]["value"]
 
-	# Runtime characters: saved variable values merged into the existing characters, plus the
-	# display name and portrait when the document carries them (a legacy save does not, and
-	# their absence means keep the current ones). A character saved under the key it had before it
-	# moved in StoryFlow Editor loads at its key now.
+	# Runtime characters: saved variable values onto the project's characters, plus the display
+	# name and portrait when the document carries them (a legacy save does not, and their absence
+	# means keep the project's ones). A character saved under the key it had before it moved in
+	# StoryFlow Editor loads at its key now.
 	var saved_chars: Dictionary = data.get("runtime_characters", {})
 	if _project:
 		saved_chars = StoryFlowSaveData.characters_at_keys_now(saved_chars, _runtime_characters, _project.character_aliases)
 	for path in saved_chars:
 		if not _runtime_characters.has(path):
+			# A warning, like the overlay's dropped Data Asset: a save that outlived a whole
+			# character is a change to the project worth saying once.
+			push_warning("[StoryFlow] Save load dropped character '%s' - no such character in this project" % path)
 			continue
 		var character: StoryFlowCharacter = _runtime_characters[path]
 		var saved: Dictionary = saved_chars[path]
-		if saved.has("name"):
+		# A name the story wrote comes back. An authored name keeps the project's: no runtime write
+		# produces one, so the saved copy can only be the project's own key, or an older export's
+		# key that no longer resolves. A legacy save cannot tell the two apart and counts as written.
+		if saved.has("name") and bool(saved.get("nameIsLiteral", true)):
 			character.character_name = saved["name"]
-			character.name_is_literal = saved.get("nameIsLiteral", true)
+			character.name_is_literal = true
 		if saved.has("image"):
 			character.image_key = saved["image"]
 		var saved_vars: Dictionary = saved.get("variables", {})
 		for vname in saved_vars:
-			if character.variables.has(vname):
-				character.variables[vname]["value"] = saved_vars[vname].get("value", null)
+			var declaration = character.variables.get(vname)
+			if not declaration is Dictionary:
+				print_verbose("[StoryFlow] Save load dropped variable '%s' of character '%s' - the character no longer declares it" % [vname, path])
+				continue
+			if not StoryFlowSaveData.saved_value_fits(saved_vars[vname], declaration):
+				print_verbose("[StoryFlow] Save load kept the project's value of variable '%s' of character '%s' - the saved value no longer fits it" % [vname, path])
+				continue
+			declaration["value"] = saved_vars[vname]["value"]
 
 	# Once-only options: the saved set IS the complete set, so this replaces rather than merges.
 	_used_once_only_options.clear()
@@ -671,6 +698,48 @@ func _reset_all_state_owned() -> void:
 	_used_once_only_options.clear()
 	# The active language is deliberately NOT reset (localization spec §9): it is a player SETTING
 	# rather than story state, so it outlives a new game exactly as it outlives a save load.
+
+
+## Put every global variable and character back to the project's values IN PLACE, for a save to
+## load onto: the same dictionaries, variable records and character objects a host or the next
+## dialogue already holds (the rule load_from_slot keeps for every store), each carrying the value a
+## new game starts with. reset_global_variables and reset_runtime_characters rebuild the records
+## instead, which is fine for a new game and not for a load that promises its restore reaches the
+## live character object.
+func _restore_project_values_in_place() -> void:
+	if not _project:
+		return
+	var fresh_globals: Dictionary = StoryFlowVariant.deep_copy_variables(_project.global_variables)
+	for var_id in _global_variables.keys():
+		if not fresh_globals.has(var_id):
+			_global_variables.erase(var_id)
+	for var_id in fresh_globals:
+		if _global_variables.has(var_id):
+			_global_variables[var_id]["value"] = fresh_globals[var_id].get("value", null)
+		else:
+			_global_variables[var_id] = fresh_globals[var_id]
+
+	for path in _runtime_characters.keys():
+		if not _project.characters.has(path):
+			_runtime_characters.erase(path)
+	for path in _project.characters:
+		var fresh: StoryFlowCharacter = _project.characters[path].duplicate_character()
+		var live: StoryFlowCharacter = _runtime_characters.get(path)
+		if live == null:
+			_runtime_characters[path] = fresh
+			continue
+		live.character_name = fresh.character_name
+		live.name_is_literal = fresh.name_is_literal
+		live.image_key = fresh.image_key
+		for vname in live.variables.keys():
+			if not fresh.variables.has(vname):
+				live.variables.erase(vname)
+		for vname in fresh.variables:
+			if live.variables.has(vname):
+				live.variables[vname]["value"] = fresh.variables[vname].get("value", null)
+			else:
+				live.variables[vname] = fresh.variables[vname]
+	_data_asset_revision[0] += 1
 
 
 # =============================================================================

@@ -329,9 +329,9 @@ func _test_save_shape_id_bound() -> void:
 # =============================================================================
 
 ## (b) An old-shape save (a V2-era document with no ById lanes anywhere near it) merges
-## PER-VARIABLE onto the declared records: carried values land, absent fields keep CURRENT
-## values, unknown paths and variables are dropped - never an add, never a remove (the
-## manager's four-sections doctrine). (c) The complement this engine's unloaded rung rests
+## PER-VARIABLE onto the declared records: carried values land, absent fields keep the
+## PROJECT's values (a load starts from the project, as in every runtime), unknown paths and
+## variables are dropped - never an add, never a remove (the manager's four-sections doctrine). (c) The complement this engine's unloaded rung rests
 ## on: a load leaves the BRIDGE untouched - import state, not player state (GP1 pinned
 ## reset_all_state; this pins the load path) - so both ids still resolve to LOADED records
 ## afterwards: a save load cannot manufacture the unloaded state here.
@@ -343,8 +343,8 @@ func _test_old_shape_merge_and_bridge_complement() -> void:
 	var bob = _manager.get_runtime_characters()[FX.BOB_KEY]
 	var bridge_ref: Dictionary = _manager.get_character_id_bridge()
 
-	# CURRENT state the merge must preserve where the document is silent - each mutated
-	# away from its authored value so "keeps current" cannot pass by accident.
+	# Session state the load must NOT keep where the document is silent - each mutated away
+	# from its authored value so "the project's value" cannot pass by accident.
 	component.set_character_variable_by_id(FX.ALICE_ID, "Title", VariantScript.from_string("Admiral"))
 	component.set_character_variable_by_id(FX.ALICE_ID, "cf_name", VariantScript.from_string("mutated.key"))
 	component.set_character_variable_by_id(FX.ALICE_ID, "cf_image", VariantScript.from_string("mutated_img"))
@@ -368,11 +368,11 @@ func _test_old_shape_merge_and_bridge_complement() -> void:
 
 	_check("the carried variable applied (Trust 55, got %d)" % _var_of(alice, "Trust").get_int(-1),
 		_var_of(alice, "Trust").get_int(-1) == 55)
-	_check("an absent variable keeps its CURRENT value (Title Admiral)",
-		_var_of(alice, "Title").get_string() == "Admiral")
-	_check("an absent name field keeps the current name",
-		alice.character_name == "mutated.key")
-	_check("and the current image", alice.image_key == "mutated_img")
+	_check("an absent variable has the project's value, not the session's (Title Captain)",
+		_var_of(alice, "Title").get_string() == "Captain")
+	_check("an absent name field keeps the project's name",
+		alice.character_name == "char.alice.name")
+	_check("and the project's image", alice.image_key == "alice_portrait")
 	_check("an unknown variable is dropped, never created", not alice.variables.has("Ghost"))
 	_check("an unknown record is dropped, never added (got %d)" % _manager.get_runtime_characters().size(),
 		_manager.get_runtime_characters().size() == 2)

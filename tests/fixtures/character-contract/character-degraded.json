@@ -187,7 +187,7 @@
     {
       "case": "ghost-index-save-lane",
       "kind": "degraded",
-      "description": "The same rung reached through the SAVE lane: a save whose characters section lacks the record is applied wholesale, leaving a bridged id with no record. Unreal-only: merge-load engines never remove a record at save apply (§9 entry 3), so for them this variant is unreachable and the ghost-index case above is the rung's only door.",
+      "description": "The same rung reached through the SAVE lane: a save whose characters section lacks the record, applied wholesale, would leave a bridged id with no record. No engine reaches it any more: every engine merges at save apply and never removes a record (§9 entry 3, Unreal since 2026-11-26), so the ghost-index case above is the rung's only door.",
       "ref": {
         "characterId": "da_villain00000000000000000000000"
       },
@@ -198,6 +198,7 @@
       "seedMutation": "remove-record",
       "reached_via": "save-lane",
       "excluded": {
+        "unreal": "§9 entry 3: save apply MERGES per-variable and never removes a record (since 2026-11-26); the unloaded rung is ghost-index-only in this engine.",
         "unity": "§9 entry 3: save apply MERGES per-variable and never removes a record; the unloaded rung is ghost-index-only in this engine.",
         "godot": "§9 entry 3: save apply MERGES per-variable and never removes a record; the unloaded rung is ghost-index-only in this engine."
       },
