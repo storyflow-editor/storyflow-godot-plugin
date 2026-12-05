@@ -86,6 +86,8 @@ signal error_occurred(message: String)
 signal background_image_changed(image_path: String)
 signal audio_play_requested(audio_path: String, loop: bool)
 ## The dialogue log changed: read [method get_dialogue_log] to redraw it.
+## A handler reads the log; a host that starts a dialogue or goes Back in response defers that call with
+## [method Object.call_deferred], because the signal can fire inside [method select_option] just before the walk.
 signal dialogue_log_changed()
 
 # =============================================================================
@@ -4821,13 +4823,17 @@ func _rebuild_and_emit_dialogue() -> void:
 
 
 ## The line as the dialogue log takes it, before each dialogue_updated: its speaker, text and blocks as shown.
-## So a listener of that signal already reads the line in the log.
+## So a listener of that signal already reads the line in the log. As in StoryFlow Editor's runtime, the log leaves
+## out a text block with no authored text, which the line's state still holds; a block with authored text goes in
+## as shown, even when it shows nothing. The line's node data says what was authored, after a Back too.
 func _present_to_dialogue_log(state: StoryFlowDialogueState) -> void:
 	if not state:
 		return
+	var definitions: Array = _context.current_script.get_node(state.node_id).get("data", {}).get("textBlocks", [])
 	var blocks := PackedStringArray()
 	for block in state.text_blocks:
-		blocks.append(block.text)
+		if not str(_rollback_find_entry(definitions, block.id).get("text", "")).is_empty():
+			blocks.append(block.text)
 	_dialogue_log.present(state.node_id, state.character.name if state.character else "", state.text, blocks)
 
 

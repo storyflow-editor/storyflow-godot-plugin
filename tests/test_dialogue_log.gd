@@ -4,7 +4,8 @@ extends SceneTree
 ## select_option, advance_dialogue and go_back; get_dialogue_log() must equal the recorded log
 ## after the start and after every op, seq included. Then what the traces leave out: the log a
 ## dialogue_updated listener reads, an advance that comes back to its line, a refused Back, the log
-## after the end and at the next start, a line that follows its variable and the 200-entry cap.
+## after the end and at the next start, a line that follows its variable, a text block with no
+## authored text and the 200-entry cap.
 ##
 ## Run from the repository root:
 ##   godot --headless --script res://tests/test_dialogue_log.gd
@@ -55,6 +56,7 @@ func _initialize() -> void:
 	_test_refused_back()
 	_test_end_and_next_start()
 	_test_live_entry_follows_its_variable()
+	_test_block_without_authored_text()
 	_test_cap()
 	print("Dialogue log: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -204,6 +206,30 @@ func _test_live_entry_follows_its_variable() -> void:
 	_check_same("a host write updates the live entry", component.get_dialogue_log(), [_line(1, "A", "Gold: 7")])
 	_check("a host write changes the log once", changes[0] == 1)
 	_check_same("the rebuilt line's dialogue_updated listener reads the entry as it is now", seen, [[_line(1, "A", "Gold: 7")]])
+	_dispose(component)
+
+## A text block with no authored text stays on the line's state but out of the log, as StoryFlow Editor's runtime
+## leaves it out. A block with authored text is logged as shown, even when it shows nothing. Back to the line keeps
+## its entry as it was logged.
+func _test_block_without_authored_text() -> void:
+	var project = _project("back-trim")
+	var line := Graph.dialogue("A")
+	line["data"]["textBlocks"] = [{"id": "unwritten", "text": ""}, {"id": "blank", "text": "{Note}"}, {"id": "written", "text": "Written"}]
+	project.scripts = {"blocks": Graph.build("blocks", {"0": Graph.start(), "A": line, "B": Graph.dialogue("B")},
+		[Graph.exec("0", "A"), Graph.exec("A", "B")], {"note": Graph.scalar_var("note", "Note", Types.VariableType.STRING, Value.from_string(""))})}
+	project.startup_script = "blocks"
+	var component = _start(project)
+	var shown_blocks := func(): return component.get_current_dialogue().text_blocks.map(func(block): return block.text)
+	var logged := [_line(1, "A", "A", "", PackedStringArray(["", "Written"]))]
+	_check_same("the line's state keeps a block with no authored text", shown_blocks.call(), ["", "", "Written"])
+	_check_same("the log leaves out a block with no authored text and keeps one that shows nothing", component.get_dialogue_log(), logged)
+	component.advance_dialogue()
+	var changes := [0]
+	component.dialogue_log_changed.connect(func(): changes[0] += 1)
+	_check("Back to a line with a block with no authored text succeeds", component.go_back().ok)
+	_check_same("the restored line's state keeps the block with no authored text", shown_blocks.call(), ["", "", "Written"])
+	_check_same("Back leaves the restored line's entry as it was logged", component.get_dialogue_log(), logged)
+	_check("Back changes the log once, for the entry it drops", changes[0] == 1)
 	_dispose(component)
 
 ## The log keeps its newest 200 entries. Back never rewinds seq, and a line whose entry the cap dropped enters anew.
