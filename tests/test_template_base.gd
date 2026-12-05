@@ -1,0 +1,572 @@
+extends SceneTree
+## The dialogue templates' base (addons/storyflow/ui/templates/shared/storyflow_template_ui.gd) on a minimal
+## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
+## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
+## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
+## shapes, Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage and a second
+## initialize. Then Leave, Back or a restart in the middle of a fade. tests/template_test_stub.gd stands in for
+## the component where a test sets what the story can't give: audio flags, a restore nobody announced Back's
+## availability for and a burst of log changes. Then the shared theme and assets.
+##
+## Run from the repository root:
+##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
+## Or: powershell -File tests/run_tests.ps1 -GodotExe <path-to-godot>
+
+const Component = preload("res://addons/storyflow/core/storyflow_component.gd")
+const Importer = preload("res://addons/storyflow/editor/storyflow_importer.gd")
+const Manager = preload("res://addons/storyflow/core/storyflow_manager.gd")
+const Stub = preload("res://tests/template_test_stub.gd")
+const SHARED := "res://addons/storyflow/ui/templates/shared/"
+const PARITY := "res://tests/fixtures/dialogue-log-v1/parity"
+
+## The parity story's lines, in the walk's order: narration, a speaker, three options, six options, the last line.
+const NARRATION := "b9568c11723c4fe883682894e51e5c40"
+const SPEAKER := "0dc413f68bdc4bc29f42dbce73719fdd"
+const OPTIONS_3 := "3b13255852244761b557e85c684c5198"
+const OPTIONS_6 := "82444aa3015e4e529f6e88441314c307"
+const LAST := "a39ca5eb08c94383b689b035e2a3eb7e"
+## A point of the 1920x1080 stage that holds nothing but the Stage itself.
+const EMPTY := Vector2(1500, 300)
+
+var checks := 0
+var failures := 0
+var manager: Node
+var project
+var viewport: SubViewport
+var template_scene: PackedScene
+
+
+## The smallest template: the parts the base finds by name, a row per option rebuilt on every line and a scroll
+## box to take the wheel. Its Line is set to stop the mouse, as a Control in a scene could be: the base lets it
+## through. It records what the base asks of it.
+class MinimalTemplate extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd":
+	const DialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
+	const SHARED_ASSETS := "res://addons/storyflow/ui/templates/shared/"
+	## [how, node id] for each _show_state.
+	var shown: Array = []
+	## Each index _on_highlight_changed was given.
+	var highlights: Array = []
+	var log_redraws := 0
+	var rows: Array = []
+	var line: Label
+	var options: VBoxContainer
+	var scroll: ScrollContainer
+
+	func _init() -> void:
+		theme = load(SHARED_ASSETS + "storyflow_template_theme.tres")
+		set_anchors_preset(PRESET_FULL_RECT)
+		sharp_fonts.append(load(SHARED_ASSETS + "fonts/Rubik-Regular.ttf"))
+		var bold := FontVariation.new()
+		bold.base_font = load(SHARED_ASSETS + "fonts/Rubik-Bold.ttf")
+		sharp_fonts.append(bold)
+		var stage := Control.new()
+		stage.name = "Stage"
+		add_child(stage)
+		line = Label.new()
+		line.name = "Line"
+		line.mouse_filter = MOUSE_FILTER_STOP
+		line.position = Vector2(510, 971)
+		line.size = Vector2(900, 47)
+		stage.add_child(line)
+		options = VBoxContainer.new()
+		options.name = "Options"
+		options.position = Vector2(680, 640)
+		options.size = Vector2(560, 265)
+		options.add_theme_constant_override("separation", 5)
+		stage.add_child(options)
+		scroll = ScrollContainer.new()
+		scroll.name = "Log"
+		scroll.position = Vector2(24, 24)
+		scroll.size = Vector2(400, 200)
+		stage.add_child(scroll)
+		var entries := VBoxContainer.new()
+		scroll.add_child(entries)
+		for i in 40:
+			var entry := Label.new()
+			entry.text = "Entry %d" % i
+			entries.add_child(entry)
+		stage.add_child(_corner_button("Back", 24.0, false))
+		stage.add_child(_corner_button("Leave", 56.0, true))
+
+	## A 32x32 icon button 24 above the Stage's bottom edge, [param inset] in from its left or right edge.
+	func _corner_button(button_name: String, inset: float, right: bool) -> Button:
+		var button := Button.new()
+		button.name = button_name
+		button.theme_type_variation = &"TemplateIconButton"
+		var edge := 1.0 if right else 0.0
+		var left := -inset if right else inset
+		button.set_anchor_and_offset(SIDE_RIGHT, edge, left + 32.0)
+		button.set_anchor_and_offset(SIDE_LEFT, edge, left)
+		button.set_anchor_and_offset(SIDE_BOTTOM, 1.0, -24.0)
+		button.set_anchor_and_offset(SIDE_TOP, 1.0, -56.0)
+		return button
+
+	func _show_state(state: DialogueState, how: String) -> void:
+		shown.append([how, state.node_id])
+		line.text = state.text
+		for row in rows:
+			options.remove_child(row)
+			row.queue_free()
+		rows.clear()
+		for i in state.options.size():
+			var row := Button.new()
+			row.name = "Option%d" % (i + 1)
+			row.text = state.options[i].text
+			row.custom_minimum_size = Vector2(0, 40)
+			options.add_child(row)
+			rows.append(row)
+
+	func _option_controls() -> Array:
+		return rows
+
+	func _on_highlight_changed(index: int) -> void:
+		highlights.append(index)
+
+	func _on_log_changed() -> void:
+		log_redraws += 1
+
+
+func _initialize() -> void:
+	await process_frame
+	manager = Manager.new()
+	manager.name = "StoryFlowRuntime"
+	root.add_child(manager)
+	project = Importer.new().import_project(PARITY, "user://template_base/parity")
+	manager.set_project(project)
+	viewport = SubViewport.new()
+	viewport.size = Vector2i(1920, 1080)
+	root.add_child(viewport)
+	template_scene = _template_scene()
+	_test_theme_and_assets()
+	await _test_scale()
+	await _test_back_and_leave()
+	await _test_keys()
+	await _test_pointer_and_wheel()
+	await _test_clicks()
+	await _test_initialize_twice()
+	await _test_log_redraws()
+	await _test_leave_back_and_restart_mid_fade()
+	await _test_with_stub()
+	root.remove_child(viewport)
+	viewport.free()
+	await process_frame
+	print("Template base: %d checks, %d failures" % [checks, failures])
+	quit(1 if failures else 0)
+
+
+func _check(label: String, ok: bool) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		printerr("FAIL: %s" % label)
+
+
+func _template_scene() -> PackedScene:
+	var prototype := MinimalTemplate.new()
+	var scene := PackedScene.new()
+	scene.pack(prototype)
+	prototype.free()
+	return scene
+
+
+## Plays the parity story from its start in a new component inside the viewport, the minimal template its UI.
+func _start() -> Node:
+	var component := Component.new()
+	component.trace_enabled = false
+	component.dialogue_ui_scene = template_scene
+	viewport.add_child(component)
+	component.start_dialogue_with_script(project.startup_script)
+	return component
+
+
+func _dispose(component: Node) -> void:
+	component.stop_dialogue()
+	viewport.remove_child(component)
+	component.free()
+	await process_frame
+
+
+func _ui(component: Node) -> Node:
+	return component._dialogue_ui_instance
+
+
+func _node(component: Node) -> String:
+	var state = component.get_current_dialogue()
+	return state.node_id if state else ""
+
+
+func _option_texts(component: Node) -> Array:
+	return component.get_current_dialogue().options.map(func(option): return option.text)
+
+
+## The text of the newest reply in the log, the option the last choice took.
+func _last_reply(component: Node) -> String:
+	var replies: Array = component.get_dialogue_log().filter(func(entry): return entry.kind == "reply")
+	return replies.back().text if not replies.is_empty() else ""
+
+
+## The template told of [param index] last, and the row at that index holds the focus.
+func _highlight_is(ui: Node, index: int) -> bool:
+	var focus := viewport.gui_get_focus_owner()
+	if index < 0:
+		return not ui.highlights.is_empty() and ui.highlights.back() == -1 and focus == null
+	return not ui.highlights.is_empty() and ui.highlights.back() == index and index < ui.rows.size() and focus == ui.rows[index]
+
+
+## Waits for the template's fades and deferred redraws to finish.
+func _settle(ui: Node) -> void:
+	for i in 600:
+		await process_frame
+		if not is_instance_valid(ui) or ui.is_settled():
+			return
+	_check("the template settles", false)
+
+
+func _key(keycode: Key, pressed := true, released := true) -> void:
+	for down in [true, false]:
+		if (down and not pressed) or (not down and not released):
+			continue
+		var event := InputEventKey.new()
+		event.keycode = keycode
+		event.physical_keycode = keycode
+		event.pressed = down
+		viewport.push_input(event)
+
+
+func _move(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	viewport.push_input(event)
+
+
+func _click(at: Vector2) -> void:
+	_move(at)
+	_button(at, MOUSE_BUTTON_LEFT)
+
+
+func _button(at: Vector2, button: MouseButton) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = button
+		event.position = at
+		event.global_position = at
+		event.pressed = down
+		viewport.push_input(event)
+
+
+func _center(control: Control) -> Vector2:
+	return control.get_global_rect().get_center()
+
+
+## The rect is inside the viewport, to a hair.
+func _inside(rect: Rect2) -> bool:
+	return Rect2(Vector2.ZERO, Vector2(viewport.size)).grow(0.01).encloses(rect)
+
+
+func _test_theme_and_assets() -> void:
+	var theme := load(SHARED + "storyflow_template_theme.tres") as Theme
+	_check("the shared theme loads", theme != null)
+	if theme:
+		_check("its default font is Rubik Regular", theme.default_font != null and theme.default_font.resource_path == SHARED + "fonts/Rubik-Regular.ttf")
+		_check("its default font size is 20", theme.default_font_size == 20)
+		_check("TemplateIconButton is a Button variation", theme.get_type_variation_base(&"TemplateIconButton") == &"Button")
+		for style in ["normal", "pressed", "disabled", "focus"]:
+			_check("TemplateIconButton's %s style is empty" % style, theme.has_stylebox(style, &"TemplateIconButton") and theme.get_stylebox(style, &"TemplateIconButton") is StyleBoxEmpty)
+		var hover := theme.get_stylebox("hover", &"TemplateIconButton") as StyleBoxFlat if theme.has_stylebox("hover", &"TemplateIconButton") else null
+		_check("TemplateIconButton's hover is #ffffff1a", hover != null and hover.bg_color.is_equal_approx(Color("#ffffff1a")))
+		_check("TemplateIconButton's hover has corner radius 4", hover != null and [hover.corner_radius_top_left, hover.corner_radius_top_right, hover.corner_radius_bottom_right, hover.corner_radius_bottom_left] == [4, 4, 4, 4])
+	for image in [["back.png", Vector2(48, 48)], ["continue.png", Vector2(48, 48)], ["keycap-space.png", Vector2(40, 22)], ["keycap-esc.png", Vector2(40, 22)], ["option-icon.png", Vector2(20, 20)], ["leave.png", Vector2(48, 48)]]:
+		var texture := load(SHARED + "images/" + image[0]) as Texture2D
+		_check("images/%s loads at its size" % image[0], texture != null and texture.get_size() == image[1])
+	for font in ["Rubik-Regular.ttf", "Rubik-Bold.ttf"]:
+		_check("fonts/%s loads" % font, load(SHARED + "fonts/" + font) is FontFile)
+	_check("the fonts' licence ships beside them", FileAccess.file_exists(SHARED + "fonts/Rubik-LICENSE.txt"))
+
+
+## Review Focus 1: the window changes shape mid-dialogue, and grows.
+func _test_scale() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	var stage: Control = ui.get_node("Stage")
+	var regular := load(SHARED + "fonts/Rubik-Regular.ttf") as FontFile
+	var bold := load(SHARED + "fonts/Rubik-Bold.ttf") as FontFile
+	_check("at 1920x1080 the stage is not scaled", stage.scale.is_equal_approx(Vector2.ONE) and stage.size.is_equal_approx(Vector2(1920, 1080)))
+	_check("at 1080 a sharp font is drawn at its size", regular != null and is_equal_approx(regular.oversampling, 1.0))
+	for shape in [[Vector2i(1280, 720), 2.0 / 3.0, Vector2(1920, 1080)], [Vector2i(1024, 768), 768.0 / 1080.0, Vector2(1440, 1080)], [Vector2i(2560, 1080), 1.0, Vector2(2560, 1080)]]:
+		viewport.size = shape[0]
+		var at := "at %dx%d" % [shape[0].x, shape[0].y]
+		_check(at + " the stage scales at once", is_equal_approx(stage.scale.x, shape[1]) and is_equal_approx(stage.scale.y, shape[1]))
+		_check(at + " the stage is %s design units" % shape[2], stage.size.distance_to(shape[2]) < 0.01)
+		_check(at + " the stage covers the viewport", stage.get_global_rect().position.is_zero_approx() and stage.get_global_rect().size.distance_to(Vector2(shape[0])) < 0.01)
+		if shape[0].y == 720:
+			_check("at 720 a sharp font's oversampling is 0.6667", regular != null and absf(regular.oversampling - 2.0 / 3.0) < 0.0001)
+			_check("at 720 a FontVariation passes it to its base font", bold != null and absf(bold.oversampling - 2.0 / 3.0) < 0.0001)
+		await process_frame
+		_check(at + " Back stays inside the viewport", _inside(ui.get_node("Stage/Back").get_global_rect()))
+		_check(at + " Leave stays inside the viewport", _inside(ui.get_node("Stage/Leave").get_global_rect()))
+	viewport.size = Vector2i(1920, 1080)
+	await _dispose(component)
+
+
+func _test_back_and_leave() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	var back: Button = ui.get_node("Stage/Back")
+	await _settle(ui)
+	_check("Back is hidden on the first line", back.modulate.a == 0.0 and back.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+	_check("hidden Back keeps its space", back.visible and back.size == Vector2(32, 32))
+	component.advance_dialogue()
+	_check("Back shows after an advance", back.modulate.a == 1.0 and back.mouse_filter == Control.MOUSE_FILTER_STOP)
+	await _settle(ui)
+	_click(_center(back))
+	_check("a click on Back goes back", _node(component) == NARRATION and ui.shown.back() == ["restored", NARRATION])
+	await _settle(ui)
+	_check("Back hides again on the first line", back.modulate.a == 0.0 and back.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+	_click(_center(back))
+	_check("hidden Back takes no click: the stage does, and the line goes on", _node(component) == SPEAKER)
+	_click(_center(ui.get_node("Stage/Leave")))
+	_check("Leave ends the dialogue", not component.is_dialogue_active() and ui.is_queued_for_deletion())
+	await process_frame
+	component.start_dialogue_with_script(project.startup_script)
+	_key(KEY_ESCAPE)
+	_check("Escape ends the dialogue", not component.is_dialogue_active())
+	await _dispose(component)
+
+
+func _test_keys() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_check("Space goes on from a line that can", _node(component) == SPEAKER)
+	_key(KEY_SPACE)
+	_check("Space goes on to the options", _node(component) == OPTIONS_3)
+	var three := _option_texts(component)
+	_key(KEY_1)
+	_key(KEY_DOWN)
+	_check("keys do nothing while the options fade in", _node(component) == OPTIONS_3 and ui.highlights.is_empty() and viewport.gui_get_focus_owner() == null)
+	await _settle(ui)
+	_key(KEY_ENTER)
+	_check("Enter with no highlight does nothing", _node(component) == OPTIONS_3)
+	_key(KEY_7)
+	_check("7 on a line with 3 options does nothing", _node(component) == OPTIONS_3)
+	_key(KEY_SPACE, true, false)
+	_check("Space does nothing on a line with options", _node(component) == OPTIONS_3)
+	_check("a key the dialogue uses is marked handled", viewport.is_input_handled())
+	_key(KEY_SPACE, false, true)
+	_key(KEY_A, true, false)
+	_check("a key it doesn't use is left to the game", not viewport.is_input_handled())
+	_key(KEY_A, false, true)
+	_key(KEY_DOWN)
+	_check("with no highlight Down highlights the first option", _highlight_is(ui, 0))
+	_key(KEY_DOWN)
+	_check("Down moves the highlight down", _highlight_is(ui, 1))
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	_check("Down stops at the last option, no wrap", _highlight_is(ui, 2))
+	_key(KEY_UP)
+	_check("Up moves the highlight up", _highlight_is(ui, 1))
+	_key(KEY_UP)
+	_key(KEY_UP)
+	_check("Up stops at the first option, no wrap", _highlight_is(ui, 0))
+	_key(KEY_1)
+	_check("1 chooses the first option", _node(component) == OPTIONS_6 and _last_reply(component) == three[0])
+	_check("a new line has no highlight", _highlight_is(ui, -1))
+	var six := _option_texts(component)
+	await _settle(ui)
+	_key(KEY_UP)
+	_check("with no highlight Up highlights the last option", _highlight_is(ui, 5))
+	_key(KEY_UP)
+	_key(KEY_F)
+	_check("F chooses the highlighted option", _node(component) == LAST and _last_reply(component) == six[4])
+	await _settle(ui)
+	component.go_back()
+	_check("Back returns to the six options", _node(component) == OPTIONS_6 and ui.shown.back() == ["restored", OPTIONS_6])
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	_key(KEY_ENTER)
+	_check("Enter chooses the highlighted option of a restored line", _node(component) == LAST and _last_reply(component) == six[1])
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_check("Space goes on from the last line, which ends the dialogue", not component.is_dialogue_active())
+	await _dispose(component)
+
+
+func _test_pointer_and_wheel() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await _settle(ui)
+	_move(_center(ui.rows[1]))
+	_check("hover highlights the option under the pointer", _highlight_is(ui, 1))
+	_move(EMPTY)
+	_check("the highlight hover gave goes when the pointer leaves", _highlight_is(ui, -1))
+	_move(_center(ui.rows[0]))
+	_check("hover highlights the first option", _highlight_is(ui, 0))
+	_key(KEY_DOWN)
+	_move(EMPTY)
+	_check("a highlight keys moved stays after the pointer leaves", _highlight_is(ui, 1))
+	_button(EMPTY, MOUSE_BUTTON_WHEEL_DOWN)
+	_check("the mouse wheel moves the highlight down", _highlight_is(ui, 2))
+	_button(EMPTY, MOUSE_BUTTON_WHEEL_UP)
+	_check("the mouse wheel moves the highlight up", _highlight_is(ui, 1))
+	_button(_center(ui.scroll), MOUSE_BUTTON_WHEEL_DOWN)
+	_check("a scroll box takes the wheel first", ui.scroll.scroll_vertical > 0 and _highlight_is(ui, 1))
+	await _dispose(component)
+
+
+func _test_clicks() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_click(EMPTY)
+	_check("a click on empty stage goes on", _node(component) == SPEAKER)
+	_click(_center(ui.line))
+	_check("a click on the Line goes on", _node(component) == OPTIONS_3)
+	_check("the base lets the Line's clicks through to the stage", ui.line.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+	var three := _option_texts(component)
+	await process_frame
+	_check("the options still fade in", not ui.is_settled())
+	_click(_center(ui.rows[0]))
+	_check("a click on an option while the options fade does nothing", _node(component) == OPTIONS_3)
+	_click(EMPTY)
+	_check("a click on the stage does nothing on a line with options", _node(component) == OPTIONS_3)
+	await _settle(ui)
+	_click(_center(ui.rows[2]))
+	_check("a click on an option chooses it", _node(component) == OPTIONS_6 and _last_reply(component) == three[2])
+	await _dispose(component)
+
+
+func _test_initialize_twice() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	ui.initialize_with_component(component)
+	_check("initialize in the frame fade leaves nothing half faded", ui.get_node("Stage").modulate.a == 1.0 and ui.line.modulate.a == 1.0)
+	ui.initialize_with_component(component)
+	_check("initialize again redraws the line on screen as an update", ui.shown.back() == ["update", NARRATION])
+	for signal_name in ["dialogue_started", "dialogue_updated", "dialogue_ended", "dialogue_restored", "rollback_availability_changed", "dialogue_log_changed"]:
+		var connections: Array = component.get_signal_connection_list(signal_name).filter(func(connection): return connection.callable.get_object() == ui)
+		_check("initialize twice connects %s once" % signal_name, connections.size() == 1)
+	var before: int = ui.shown.size()
+	component.advance_dialogue()
+	_check("one redraw per dialogue_updated", ui.shown.size() == before + 1 and ui.shown.back() == ["new", SPEAKER])
+	await _dispose(component)
+
+
+func _test_log_redraws() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	_check("the log redraw waits for the end of the frame", ui.log_redraws == 0 and not ui.is_settled())
+	await process_frame
+	_check("one log redraw for the start", ui.log_redraws == 1)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await process_frame
+	_check("one log redraw for two lines in one frame", ui.log_redraws == 2)
+	await _dispose(component)
+
+
+## Review Focus 4: no tween touches a freed node and an old UI never acts on the new session. The runner fails
+## the run on any SCRIPT ERROR or ERROR line.
+func _test_leave_back_and_restart_mid_fade() -> void:
+	var component := _start()
+	var first := _ui(component)
+	_check("the frame starts transparent", first.get_node("Stage").modulate.a == 0.0)
+	await process_frame
+	_check("and stays so for the delay", first.get_node("Stage").modulate.a == 0.0)
+	_click(_center(first.get_node("Stage/Leave")))
+	_check("Leave during the frame fade ends the dialogue", not component.is_dialogue_active())
+	component.start_dialogue_with_script(project.startup_script)
+	var second := _ui(component)
+	_check("the UI Leave ended takes nothing of the next dialogue", first.shown == [["new", NARRATION]])
+	_check("the next dialogue's UI shows its line", second.shown == [["new", NARRATION]])
+	await _settle(second)
+	_check("the next dialogue's frame fades in", second.get_node("Stage").modulate.a == 1.0 and not is_instance_valid(first))
+	component.advance_dialogue()
+	_check("the line fades in", second.line.modulate.a < 1.0)
+	_click(_center(second.get_node("Stage/Back")))
+	_check("Back during the line fade goes back", _node(component) == NARRATION and second.shown.back() == ["restored", NARRATION])
+	await _settle(second)
+	_check("the restored line ends fully shown", second.line.modulate.a == 1.0)
+	component.start_dialogue_with_script(project.startup_script)
+	var older := _ui(component)
+	component.start_dialogue_with_script(project.startup_script)
+	var newest := _ui(component)
+	_check("two starts in one frame: the first UI takes only its own start", older.shown == [["new", NARRATION]])
+	_check("two starts in one frame: the newest UI shows the line", newest.shown == [["new", NARRATION]])
+	_key(KEY_SPACE)
+	_check("with both UIs alive one Space goes on once", _node(component) == SPEAKER)
+	await _settle(newest)
+	_check("the replaced UIs are freed", not is_instance_valid(older) and not is_instance_valid(second))
+	await _dispose(component)
+
+
+func _test_with_stub() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := template_scene.instantiate()
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	var said: Object = Stub.line("A line.")
+	stub.show_line(said)
+	_check("a new line shows as new", ui.shown.back() == ["new", "A line."])
+	_check("a line with no options that can advance can advance now", ui.can_advance_now())
+	said.can_advance = false
+	_check("not when nothing leads on", not ui.can_advance_now())
+	said.can_advance = true
+	said.audio_advance_on_end = true
+	_check("not while its voice must play to the end", not ui.can_advance_now())
+	said.audio_allow_skip = true
+	_check("but when the voice may be skipped", ui.can_advance_now())
+	stub.refresh()
+	_check("the same line again shows as an update", ui.shown.back() == ["update", "A line."])
+	ui.advance()
+	_check("advance goes on", stub.calls == [["advance"]])
+	stub.show_line(Stub.line("A choice.", ["Yes.", "No."]))
+	_check("a line with options can't advance now", not ui.can_advance_now())
+	await _settle(ui)
+	ui.advance()
+	_check("advance asks nothing of a line with options", stub.calls.size() == 1)
+	ui.choose(1)
+	_check("choose asks for the option's id", stub.calls.back() == ["choose", "option-2"])
+	ui.choose(2)
+	_check("choose ignores an index past the options", stub.calls.size() == 2)
+	stub.back_available = true
+	stub.restore(Stub.line("Before."))
+	_check("a restored line shows as restored", ui.shown.back() == ["restored", "Before."])
+	var back: Button = ui.get_node("Stage/Back")
+	_check("after a restore Back waits for the end of the frame", back.modulate.a == 0.0 and not ui.is_settled())
+	await process_frame
+	_check("then Back follows the restored line's availability", back.modulate.a == 1.0 and back.mouse_filter == Control.MOUSE_FILTER_STOP)
+	ui.back()
+	_check("back asks the component to go back", stub.calls.back() == ["back"])
+	await _settle(ui)
+	var redraws: int = ui.log_redraws
+	for i in 3:
+		stub.set_log([{"seq": i + 1, "kind": "reply", "text": "Reply %d." % i}])
+	_check("a burst of log changes waits for the end of the frame", ui.log_redraws == redraws and not ui.is_settled())
+	await process_frame
+	_check("then redraws the log once", ui.log_redraws == redraws + 1 and ui.is_settled())
+	var tween: Tween = ui.fade(ui.line, 0.5, 0.0)
+	_check("fade with no duration sets the alpha at once", tween == null and is_equal_approx(ui.line.modulate.a, 0.5))
+	ui.line.modulate.a = 0.0
+	tween = ui.fade(ui.line, 1.0, 0.4, 0.1)
+	_check("fade runs a tween", tween != null and not ui.is_settled())
+	if tween:
+		tween.custom_step(0.1)
+		_check("fade waits for its delay", is_zero_approx(ui.line.modulate.a))
+		tween.custom_step(0.2)
+		_check("fade is a quadratic ease-out: 0.75 at half time", absf(ui.line.modulate.a - 0.75) < 0.001)
+		tween.custom_step(0.2)
+		_check("fade ends at its target", is_equal_approx(ui.line.modulate.a, 1.0))
+	ui.leave()
+	_check("leave stops the dialogue", stub.calls.back() == ["stop"])
+	_check("a template its host keeps hides when the dialogue ends", not ui.visible)
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()

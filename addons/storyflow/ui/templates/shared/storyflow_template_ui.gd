@@ -1,0 +1,640 @@
+class_name StoryFlowTemplateUI
+extends Control
+## The base of the dialogue UI templates StoryFlow Editor's Library ships (Subtitles, Dialogue Wheel,
+## Side Log, Visual Novel): what every template does the same way, so a template's script only fills
+## its parts. A template's scene root extends this script by path and holds a Control named Stage with
+## the parts, named as StoryFlow Editor's parity contract (tests/ui-parity/parity-contract.json) names them.
+##
+## [b]Scale.[/b] The Stage is laid out in design units, [member reference_height] tall and as wide as
+## the viewport's shape makes it. The base owns its anchors, position, size and scale: it sizes it to
+## the viewport's size over s and scales it by s, viewport height / [member reference_height], when
+## ready and whenever the viewport's size changes. Each font in [member sharp_fonts] is then drawn at
+## the size it has on screen.
+##
+## [b]Back and Leave.[/b] Buttons named Back and Leave, anywhere under the Stage. Back goes back a line
+## and is hidden, keeping its space, while there is none to go back to. Leave and Escape end the dialogue.
+##
+## [b]The highlight.[/b] No option is highlighted until the player hovers one or uses the keys or the
+## mouse wheel. The highlight is keyboard focus on the option's row. Hover moves it, and a highlight hover
+## gave goes when the pointer leaves. While a dialogue runs, keys are read in _input and marked handled:
+## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
+## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
+## leaves. The wheel moves the highlight in _unhandled_input, so a scroll container takes it first. A
+## template that overrides _input or _unhandled_input calls super.
+##
+## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
+## ([method can_advance_now]). So that clicks reach the Stage, every Control under it that is not a
+## button, an option row or a scroll container ignores the mouse.
+##
+## [b]Fades.[/b] At each dialogue start the Stage stays clear for [member fade_in_delay], then fades in
+## linearly over [member fade_in_duration]. Each new or restored line fades the Line in over
+## [member line_fade] and the options group, the Stage's Options or else its Wheel, over
+## [member options_fade]. While the options fade in, input on them is ignored; Escape, Leave and Back
+## still act. An update of the line on screen never fades again.
+##
+## [b]Hooks.[/b] A template overrides [method _show_state], [method _option_controls],
+## [method _on_highlight_changed] and [method _on_log_changed]. It acts through [method choose],
+## [method advance], [method leave], [method back], [method highlight] and [method fade]. It types a
+## state with the inherited [code]StoryFlowDialogueState[/code]. The base sets itself up on
+## NOTIFICATION_READY, after the template's own _ready, which need not call super.
+
+# Preloaded by path so parsing never depends on the global class name cache,
+# which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
+const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
+
+## The keys the dialogue uses besides the digits: marked handled while a dialogue runs.
+const DIALOGUE_KEYS := [KEY_UP, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER, KEY_F, KEY_SPACE, KEY_ESCAPE]
+## The meta of an option row the base has bound, so a row a template keeps from line to line is bound once.
+const BOUND_ROW := &"storyflow_template_option"
+
+## Seconds the Stage stays clear at a dialogue's start before it fades in.
+@export var fade_in_delay := 0.22
+## Seconds the Stage takes to fade in, linearly, at a dialogue's start.
+@export var fade_in_duration := 0.22
+## Seconds a new or restored line takes to fade in.
+@export var line_fade := 0.12
+## Seconds the options take to fade in, as one group. Input on them waits for it; 0 shows them at once.
+@export var options_fade := 0.18
+## The Stage's height in design units: the Stage is scaled by viewport height / this.
+@export var reference_height := 1080.0
+## Fonts drawn at the size they have on screen. Each gets the Stage's scale times the viewport's final
+## scale as its oversampling whenever that changes; a FontVariation passes it to its base font.
+@export var sharp_fonts: Array[Font] = []
+
+## The component this template follows. A template reads it (get_dialogue_log() in
+## [method _on_log_changed]) and acts on it only through [method choose], [method advance],
+## [method leave] and [method back].
+var _component: Node = null
+## Bumped whenever the component is let go, so a redraw queued before it does nothing.
+var _session := 0
+## The entry serial of the line on screen: a dialogue_updated of the same entry is an update.
+var _shown_serial := -1
+## What the redraw queued for the end of the frame does: "back", "log".
+var _pending := {}
+## The fades the base started that may still run, by their item's instance id: {tween, item, to}.
+var _fades := {}
+var _highlight := -1
+var _highlight_source := "keys"
+## True while _show_state runs, when rows leaving and arriving under the pointer are not the player's doing.
+var _showing := false
+## The left button went down on the Stage itself. A button's release can reach the Stage too, when the
+## button stops taking the mouse in its own handler (Back hides on the first line), so only a click
+## that began on the Stage goes on.
+var _stage_pressed := false
+var _oversampling := 0.0
+var _stage: Control = null
+var _back_part: BaseButton = null
+var _leave_part: BaseButton = null
+var _line_part: CanvasItem = null
+var _options_part: CanvasItem = null
+
+
+## Hands the template its component. Safe to call again, with the same component or another: the
+## previous connections are dropped, and what was queued or fading for them does nothing more.
+func initialize_with_component(component: Node) -> void:
+	if component != _component:
+		_shown_serial = -1
+	_disconnect_component()
+	if is_instance_valid(component):
+		_component = component
+		for binding in _component_bindings():
+			component.connect(binding[0], binding[1])
+	if is_node_ready():
+		_sync()
+
+
+# =============================================================================
+# Hooks
+# =============================================================================
+
+## Shows [param state]. [param how] is "new" for a line entered anew, "update" for the line on screen
+## drawn again (a value it shows changed, or the template was handed its component again) and
+## "restored" for a line Back brought back. After a new or restored line the base fades the Line and
+## the options in; after an update it marks the highlighted row again.
+func _show_state(_state: StoryFlowDialogueState, _how: String) -> void:
+	pass
+
+
+## The option rows on screen, one per shown option, in the state's order. The base binds each row's
+## hover and focus to the highlight, and a BaseButton's press to [method choose].
+func _option_controls() -> Array:
+	return []
+
+
+## The highlight moved to the option at [param index], -1 for none. Called again after an update redraws
+## the line, for a template that rebuilt its rows.
+func _on_highlight_changed(_index: int) -> void:
+	pass
+
+
+## The dialogue log changed. Called once at the end of any frame in which it changed and when the
+## template is handed its component. Read-only: read the component's get_dialogue_log() and redraw,
+## never choose, advance, go back or leave from here.
+func _on_log_changed() -> void:
+	pass
+
+
+# =============================================================================
+# Helpers
+# =============================================================================
+
+## Chooses the option at [param index] of the line on screen. Does nothing past its options or while
+## they fade in.
+func choose(index: int) -> void:
+	if not _active() or _fading(_options_part):
+		return
+	var state: StoryFlowDialogueState = _component.get_current_dialogue()
+	if state and index >= 0 and index < state.options.size():
+		_component.select_option(state.options[index].id)
+
+
+## Goes on from the line on screen when it can ([method can_advance_now]).
+func advance() -> void:
+	if can_advance_now():
+		_component.advance_dialogue()
+
+
+## Ends the dialogue.
+func leave() -> void:
+	if _acts():
+		_component.stop_dialogue()
+
+
+## Goes back a line when there is one to go back to.
+func back() -> void:
+	if _acts() and _component.can_go_back():
+		_component.go_back()
+
+
+## Whether the line on screen goes on now: it shows no options, it can advance and its voice need not
+## play to the end first.
+func can_advance_now() -> bool:
+	if not _active():
+		return false
+	var state: StoryFlowDialogueState = _component.get_current_dialogue()
+	return state != null and state.options.is_empty() and state.can_advance \
+		and not (state.audio_advance_on_end and not state.audio_allow_skip)
+
+
+## Highlights the option at [param index], -1 or an index past the options for none. [param source] is
+## "keys" or "hover": a highlight hover gave goes when the pointer leaves its row.
+func highlight(index: int, source: String) -> void:
+	var rows := _option_controls()
+	if index < 0 or index >= rows.size():
+		index = -1
+	_highlight_source = source
+	if index == _highlight:
+		return
+	_highlight = index
+	_focus_highlight(rows)
+	_on_highlight_changed(index)
+
+
+## Fades [param item]'s alpha to [param to] over [param duration] seconds after [param delay], easing out
+## quadratically, in place of any fade of it started before. With no duration and no delay it sets the
+## alpha at once and gives null.
+func fade(item: CanvasItem, to: float, duration: float, delay := 0.0) -> Tween:
+	return _fade(item, to, duration, delay, Tween.TRANS_QUAD)
+
+
+## Whether nothing is left to happen: no fade the base started runs and no redraw waits for the end of
+## the frame.
+func is_settled() -> bool:
+	if not _pending.is_empty():
+		return false
+	for entry in _fades.values():
+		if entry.tween.is_valid() and entry.tween.is_running():
+			return false
+	return true
+
+
+# =============================================================================
+# Set-up and scale
+# =============================================================================
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_ENTER_TREE:
+			if not get_viewport().size_changed.is_connected(_apply_scale):
+				get_viewport().size_changed.connect(_apply_scale)
+			_apply_scale()
+		NOTIFICATION_READY:
+			_set_up()
+		NOTIFICATION_EXIT_TREE:
+			if get_viewport().size_changed.is_connected(_apply_scale):
+				get_viewport().size_changed.disconnect(_apply_scale)
+			_disconnect_component()
+
+
+func _set_up() -> void:
+	mouse_filter = MOUSE_FILTER_IGNORE
+	_stage = get_node_or_null(^"Stage") as Control
+	if _stage == null:
+		push_error("StoryFlow Editor dialogue template '%s' has no Control named Stage." % name)
+		return
+	_stage.mouse_filter = MOUSE_FILTER_STOP
+	_stage.set_anchors_preset(PRESET_TOP_LEFT)
+	_stage.pivot_offset = Vector2.ZERO
+	_stage.gui_input.connect(_on_stage_gui_input)
+	_back_part = _stage.find_child("Back", true, false) as BaseButton
+	_leave_part = _stage.find_child("Leave", true, false) as BaseButton
+	_line_part = _stage.find_child("Line", true, false) as CanvasItem
+	_options_part = _stage.find_child("Options", true, false) as CanvasItem
+	if _options_part == null:
+		_options_part = _stage.find_child("Wheel", true, false) as CanvasItem
+	if _back_part:
+		_back_part.focus_mode = FOCUS_NONE
+		_back_part.pressed.connect(back)
+	if _leave_part:
+		_leave_part.focus_mode = FOCUS_NONE
+		_leave_part.pressed.connect(leave)
+	_apply_scale()
+	_let_clicks_through()
+	_sync()
+
+
+func _apply_scale() -> void:
+	if _stage == null or not is_inside_tree():
+		return
+	var viewport_size := get_viewport_rect().size
+	if viewport_size.y <= 0.0 or reference_height <= 0.0:
+		return
+	var stage_scale := viewport_size.y / reference_height
+	_stage.position = Vector2.ZERO
+	_stage.scale = Vector2(stage_scale, stage_scale)
+	_stage.size = viewport_size / stage_scale
+	var oversampling := stage_scale * get_viewport().get_final_transform().get_scale().y
+	if oversampling != _oversampling:
+		_oversampling = oversampling
+		for font in sharp_fonts:
+			_oversample(font, oversampling)
+
+
+static func _oversample(font: Font, oversampling: float) -> void:
+	var variation := font as FontVariation
+	if variation:
+		if variation.base_font:
+			_oversample(variation.base_font, oversampling)
+	elif font is FontFile:
+		(font as FontFile).oversampling = oversampling
+
+
+## Lets every Control under the Stage that is not a button, an option row or a scroll container pass
+## the mouse, so a click that lands on no button reaches the Stage.
+func _let_clicks_through() -> void:
+	if _stage == null:
+		return
+	var rows := _option_controls()
+	var nodes: Array[Node] = _stage.get_children()
+	while not nodes.is_empty():
+		var node: Node = nodes.pop_back()
+		nodes.append_array(node.get_children())
+		var control := node as Control
+		if control and not (control is BaseButton or control is ScrollContainer or rows.has(control)):
+			control.mouse_filter = MOUSE_FILTER_IGNORE
+
+
+# =============================================================================
+# The component
+# =============================================================================
+
+func _component_bindings() -> Array:
+	return [["dialogue_started", _on_component_started], ["dialogue_updated", _on_component_updated],
+		["dialogue_restored", _on_component_restored], ["dialogue_ended", _on_component_ended],
+		["rollback_availability_changed", _on_component_back_availability], ["dialogue_log_changed", _on_component_log]]
+
+
+func _disconnect_component() -> void:
+	_session += 1
+	_pending.clear()
+	_finish_fades()
+	if is_instance_valid(_component):
+		for binding in _component_bindings():
+			if _component.is_connected(binding[0], binding[1]):
+				_component.disconnect(binding[0], binding[1])
+	_component = null
+
+
+## The component is there and this template is not on its way out. The component frees a template it
+## replaces or ends without disconnecting it, so its signals still arrive until the end of the frame.
+func _acts() -> bool:
+	return is_instance_valid(_component) and not is_queued_for_deletion()
+
+
+func _active() -> bool:
+	return _acts() and _component.is_dialogue_active()
+
+
+## Shows what the component holds now: when the template is ready and whenever it is handed a component.
+func _sync() -> void:
+	visible = _active()
+	_update_back()
+	if not visible:
+		return
+	var state: StoryFlowDialogueState = _component.get_current_dialogue()
+	if state:
+		if _component.get_dialogue_entry_serial() == _shown_serial:
+			_present(state, "update")
+		else:
+			_present(state, "restored" if state.is_restored else "new")
+	_queue_redraw("log")
+
+
+func _on_component_started() -> void:
+	if not _acts():
+		return
+	visible = true
+	_shown_serial = -1
+	highlight(-1, "keys")
+	_update_back()
+	if _stage:
+		_stage.modulate.a = 0.0
+		_fade(_stage, 1.0, fade_in_duration, fade_in_delay, Tween.TRANS_LINEAR)
+
+
+func _on_component_updated(state: StoryFlowDialogueState) -> void:
+	if not _acts() or state == null or state != _component.get_current_dialogue():
+		return
+	_present(state, "update" if _component.get_dialogue_entry_serial() == _shown_serial else "new")
+
+
+func _on_component_restored(state: StoryFlowDialogueState) -> void:
+	if not _acts() or state == null or not state.is_restored or state != _component.get_current_dialogue():
+		return
+	_present(state, "restored")
+	# Back is busy while the restored line is drawn, and the component publishes its availability only
+	# when that changed, so Back is looked at again once the Back is over.
+	_queue_redraw("back")
+
+
+func _on_component_ended() -> void:
+	if not _acts():
+		return
+	highlight(-1, "keys")
+	_finish_fades()
+	visible = false
+
+
+func _on_component_back_availability(_availability: Dictionary) -> void:
+	if _acts():
+		_update_back()
+
+
+func _on_component_log() -> void:
+	if _acts():
+		_queue_redraw("log")
+
+
+func _present(state: StoryFlowDialogueState, how: String) -> void:
+	_shown_serial = _component.get_dialogue_entry_serial()
+	var fresh := how != "update"
+	if fresh:
+		highlight(-1, "keys")
+	_showing = true
+	_show_state(state, how)
+	_showing = false
+	_bind_options()
+	_let_clicks_through()
+	if not fresh:
+		_rehighlight()
+		return
+	_fade_in(_line_part, line_fade)
+	if state.options.is_empty():
+		_finish_fade(_options_part)
+	else:
+		_fade_in(_options_part, options_fade)
+
+
+func _update_back() -> void:
+	if _back_part == null:
+		return
+	var shown: bool = _acts() and _component.can_go_back()
+	_back_part.modulate.a = 1.0 if shown else 0.0
+	_back_part.mouse_filter = MOUSE_FILTER_STOP if shown else MOUSE_FILTER_IGNORE
+
+
+## Queues [param what] ("back" or "log") for one redraw at the end of the frame, however often it is asked.
+func _queue_redraw(what: String) -> void:
+	if _pending.is_empty():
+		_redraw.call_deferred(_session)
+	_pending[what] = true
+
+
+func _redraw(session: int) -> void:
+	if session != _session:
+		return
+	var what := _pending
+	_pending = {}
+	if not _acts():
+		return
+	if what.has("back"):
+		_update_back()
+	if what.has("log"):
+		_on_log_changed()
+		_let_clicks_through()
+
+
+# =============================================================================
+# Options and the highlight
+# =============================================================================
+
+func _bind_options() -> void:
+	for row in _option_controls():
+		var control := row as Control
+		if control == null or control.has_meta(BOUND_ROW):
+			continue
+		control.set_meta(BOUND_ROW, true)
+		if control.focus_mode == FOCUS_NONE:
+			control.focus_mode = FOCUS_ALL
+		control.mouse_entered.connect(_on_option_hovered.bind(control))
+		control.mouse_exited.connect(_on_option_left.bind(control))
+		control.focus_entered.connect(_on_option_focused.bind(control))
+		if control is BaseButton:
+			(control as BaseButton).pressed.connect(_on_option_pressed.bind(control))
+
+
+## The row's index among the options on screen; -1 for a row that is gone, while the template draws its
+## rows or when no dialogue runs.
+func _option_index(row: Control) -> int:
+	if _showing or not _active():
+		return -1
+	return _option_controls().find(row)
+
+
+func _on_option_hovered(row: Control) -> void:
+	var index := _option_index(row)
+	if index >= 0:
+		highlight(index, "hover")
+
+
+func _on_option_left(row: Control) -> void:
+	var index := _option_index(row)
+	if index >= 0 and index == _highlight and _highlight_source == "hover":
+		highlight(-1, "hover")
+
+
+func _on_option_focused(row: Control) -> void:
+	var index := _option_index(row)
+	if index >= 0 and index != _highlight:
+		highlight(index, "keys")
+
+
+func _on_option_pressed(row: Control) -> void:
+	choose(_option_index(row))
+
+
+func _focus_highlight(rows: Array) -> void:
+	if _highlight >= 0:
+		var row := rows[_highlight] as Control
+		if row and row.is_inside_tree() and row.focus_mode != FOCUS_NONE and not row.has_focus():
+			row.grab_focus()
+	elif is_inside_tree():
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused and rows.has(focused):
+			focused.release_focus()
+
+
+## After an update, which may have rebuilt the rows: the highlighted row takes the focus again.
+func _rehighlight() -> void:
+	var rows := _option_controls()
+	if _highlight >= rows.size():
+		highlight(-1, _highlight_source)
+	elif _highlight >= 0:
+		_focus_highlight(rows)
+		_on_highlight_changed(_highlight)
+
+
+func _move_highlight(step: int) -> void:
+	var count := _option_controls().size()
+	if count == 0:
+		return
+	if _highlight < 0:
+		highlight(0 if step > 0 else count - 1, "keys")
+	else:
+		highlight(clampi(_highlight + step, 0, count - 1), "keys")
+
+
+# =============================================================================
+# Input
+# =============================================================================
+
+func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not _active():
+		return
+	var code := key.keycode
+	var digit := _digit(code)
+	if digit == 0 and code not in DIALOGUE_KEYS:
+		return
+	get_viewport().set_input_as_handled()
+	if not key.pressed or (key.echo and code != KEY_UP and code != KEY_DOWN):
+		return
+	if code == KEY_ESCAPE:
+		leave()
+	elif code == KEY_SPACE:
+		advance()
+	elif _fading(_options_part):
+		return
+	elif digit > 0:
+		choose(digit - 1)
+	elif code == KEY_UP or code == KEY_DOWN:
+		_move_highlight(-1 if code == KEY_UP else 1)
+	elif _highlight >= 0:
+		choose(_highlight)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	var wheel := event as InputEventMouseButton
+	if wheel == null or not wheel.pressed or not _active() or _option_controls().is_empty():
+		return
+	if wheel.button_index != MOUSE_BUTTON_WHEEL_UP and wheel.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return
+	get_viewport().set_input_as_handled()
+	if not _fading(_options_part):
+		_move_highlight(-1 if wheel.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+
+
+func _on_stage_gui_input(event: InputEvent) -> void:
+	var click := event as InputEventMouseButton
+	if click == null or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if click.pressed:
+		_stage_pressed = true
+	elif _stage_pressed:
+		_stage_pressed = false
+		advance()
+
+
+## 1 to 9 for a digit key on the top row or the keypad, else 0.
+static func _digit(code: Key) -> int:
+	if code >= KEY_1 and code <= KEY_9:
+		return code - KEY_0
+	if code >= KEY_KP_1 and code <= KEY_KP_9:
+		return code - KEY_KP_0
+	return 0
+
+
+# =============================================================================
+# Fades
+# =============================================================================
+
+func _fade(item: CanvasItem, to: float, duration: float, delay: float, transition: Tween.TransitionType) -> Tween:
+	if item == null:
+		return null
+	var id := item.get_instance_id()
+	var previous: Dictionary = _fades.get(id, {})
+	_fades.erase(id)
+	if not previous.is_empty() and previous.tween.is_valid():
+		previous.tween.kill()
+	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+		item.modulate.a = to
+		return null
+	var tween := create_tween()
+	tween.tween_property(item, "modulate:a", to, maxf(duration, 0.0)).set_trans(transition).set_ease(Tween.EASE_OUT).set_delay(delay)
+	# By id, not the tween itself: a tween holding itself in its own connection would never be freed.
+	tween.finished.connect(_forget_fade.bind(id, tween.get_instance_id()))
+	_fades[id] = {"tween": tween, "item": item, "to": to}
+	return tween
+
+
+func _forget_fade(item_id: int, tween_id: int) -> void:
+	var entry: Dictionary = _fades.get(item_id, {})
+	if not entry.is_empty() and entry.tween.get_instance_id() == tween_id:
+		_fades.erase(item_id)
+
+
+func _fade_in(item: CanvasItem, duration: float) -> void:
+	if item:
+		item.modulate.a = 0.0
+		fade(item, 1.0, duration)
+
+
+func _fading(item: CanvasItem) -> bool:
+	if item == null:
+		return false
+	var entry: Dictionary = _fades.get(item.get_instance_id(), {})
+	return not entry.is_empty() and entry.tween.is_valid() and entry.tween.is_running()
+
+
+## Ends [param item]'s fade where it was going.
+func _finish_fade(item: CanvasItem) -> void:
+	if item == null:
+		return
+	var entry: Dictionary = _fades.get(item.get_instance_id(), {})
+	_fades.erase(item.get_instance_id())
+	if entry.is_empty():
+		return
+	if entry.tween.is_valid():
+		entry.tween.kill()
+	item.modulate.a = entry.to
+
+
+## Ends every fade where it was going.
+func _finish_fades() -> void:
+	var entries := _fades.values()
+	_fades.clear()
+	for entry in entries:
+		if entry.tween.is_valid():
+			entry.tween.kill()
+		if is_instance_valid(entry.item):
+			entry.item.modulate.a = entry.to
