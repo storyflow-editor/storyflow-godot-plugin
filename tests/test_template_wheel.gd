@@ -8,10 +8,11 @@ extends SceneTree
 ## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
 ## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
 ## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
-## past the count, the pointer following the highlight (section 4.6), a press dragged off its segment and the colours
-## the list shares with the ring (section 7, item 2). Then three restyles the template still takes (a row box that
-## takes no fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all) and story text shown
-## as written and collapsed (E13).
+## past the count, the pointer following the highlight (section 4.6), the pointer where the highlight has it at once
+## on a second initialize, a label_gap changed at run time, a press dragged off its segment and the colours the list
+## shares with the ring (section 7, item 2). Then three restyles the template still takes (a row box that takes no
+## fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all) and story text shown as
+## written and collapsed (E13).
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##

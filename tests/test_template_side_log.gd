@@ -7,12 +7,13 @@ extends SceneTree
 ## click on the first option, the pointer's first motion over the next line's first option and Enter, then Back. At
 ## each state every part shown sits where the sheet's section 5 measured it, with Leave where ruling E7 puts it, every
 ## other part is absent and the log's entries read what the component's log holds. Then, with
-## tests/template_test_stub.gd: the entries as section 3 draws them, kept from change to change; story text that looks
-## like markup, line breaks and a long word (Review Focus 2, E13); the Continue and the Options by the line (section
-## 0.6); the rows' looks; a log too long for the panel, kept at its end with its bar taking its width (E15); a row the
-## keys highlight out of view, scrolled into it whole and no further on a 1080p and a 720p stage; the wheel, which only
-## scrolls a log that can scroll, rows included, and moves the highlight over a log that can't and outside the panel.
-## Last, the panel on a 4:3 stage.
+## tests/template_test_stub.gd: the entries as section 3 draws them, kept from change to change; a line's text right
+## after its speaker's name with a speaker_gap of 0; story text that looks like markup, line breaks and a long word
+## (Review Focus 2, E13); the Continue and the Options by the line (section 0.6); the rows' looks; a log too long for
+## the panel, kept at its end with its bar taking its width (E15); a row the keys highlight out of view, scrolled into
+## it whole and no further on a 1080p and a 720p stage; the wheel, which only scrolls a log that can scroll, rows
+## included, and moves the highlight over a log that can't and outside the panel, while a turn with Ctrl held at
+## either end of the log is left to the game. Last, the panel on a 4:3 stage.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_side_log.gd
