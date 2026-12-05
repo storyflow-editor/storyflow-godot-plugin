@@ -44,25 +44,6 @@ func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
 	_show_replies.visible = can_advance_now()
 
 
-func _option_controls() -> Array:
-	return _rows
-
-
-## The highlighted row wears its hover look, as the pointer would give it. The others wear their own.
-func _on_highlight_changed(index: int) -> void:
-	for i in _rows.size():
-		_dress(_rows[i], i == index)
-
-
-## The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing
-## while the line has no text.
-static func _subtitle(state: StoryFlowDialogueState) -> String:
-	if state.text.is_empty():
-		return ""
-	var speaker := state.character.name if state.character else ""
-	return state.text if speaker.is_empty() else "%s: %s" % [speaker, state.text]
-
-
 ## Makes the Line as wide as the scene draws it or as the Column, whichever is less, centred in the Column.
 func _fit_line() -> void:
 	var width := minf(_line_width, _column.size.x)

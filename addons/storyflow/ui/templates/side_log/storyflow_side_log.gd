@@ -48,15 +48,9 @@ func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
 	_show_end()
 
 
-func _option_controls() -> Array:
-	return _rows
-
-
-## The highlighted row wears its hover look, as the pointer would give it, and scrolls into view. The others wear
-## their own.
+## The highlighted row wears its hover look, as the base dresses it, and scrolls into view.
 func _on_highlight_changed(index: int) -> void:
-	for i in _rows.size():
-		_dress(_rows[i], i == index)
+	super(index)
 	if index >= 0:
 		_scroll_to(_rows[index])
 

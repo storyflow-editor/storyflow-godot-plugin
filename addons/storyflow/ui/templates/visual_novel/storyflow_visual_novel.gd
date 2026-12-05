@@ -35,16 +35,6 @@ func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
 	_continue.visible = can_advance_now()
 
 
-func _option_controls() -> Array:
-	return _rows
-
-
-## The highlighted row wears its hover look, as the pointer would give it. The others wear their own.
-func _on_highlight_changed(index: int) -> void:
-	for i in _rows.size():
-		_dress(_rows[i], i == index)
-
-
 ## Shows [param picture] in the Portrait, contained in its square and standing on its bottom edge. Without one the
 ## Portrait hides.
 func _show_portrait(picture: Texture2D) -> void:

@@ -43,20 +43,24 @@ extends Control
 ## a row taking the focus leaves the highlight where it was; hover still moves it. Escape, Leave and Back
 ## still act. An update of the line on screen never fades again.
 ##
-## [b]Hooks.[/b] A template overrides [method _show_state], [method _option_controls],
-## [method _on_highlight_changed] and [method _on_log_changed]. It acts through [method choose],
-## [method advance], [method leave], [method back], [method highlight] and [method fade], and passes each
-## tween of its own to [method register_tween], so that [method is_settled] waits for it. It types a
-## state with the inherited [code]StoryFlowDialogueState[/code]. The base sets itself up on
+## [b]Hooks.[/b] A template overrides [method _show_state] and [method _on_log_changed]. By default its
+## options are [member _rows] and the highlighted row wears its hover look. A template whose options are
+## other controls, or that shows the highlight otherwise, overrides [method _option_controls] or
+## [method _on_highlight_changed] too, calling super where it adds to the default. It acts through
+## [method choose], [method advance], [method leave], [method back], [method highlight] and [method fade],
+## and passes each tween of its own to [method register_tween], so that [method is_settled] waits for it.
+## It types a state with the inherited [code]StoryFlowDialogueState[/code]. The base sets itself up on
 ## NOTIFICATION_READY, after the template's own _ready, which need not call super.
 ##
 ## [b]Option rows.[/b] A template that lists its options as buttons makes them with [method _show_rows]:
 ## copies of the hidden Button named OptionTemplate under the Stage, added beside it and named Option1,
 ## Option2 and so on. Each shows its text in its Label named Text and is as tall as that text needs once
-## wrapped, never shorter than the OptionTemplate. They are [member _rows], Option1 first, which the
-## template gives from [method _option_controls]. [method _dress] gives a row the OptionTemplate's hover
-## look or its normal one; a template whose rows look otherwise overrides it. [method _collapse] collapses
-## white space in a text as StoryFlow Editor does.
+## wrapped, never shorter than the OptionTemplate. They are [member _rows], Option1 first, which
+## [method _option_controls] gives unless the template overrides it. [method _on_highlight_changed] dresses
+## each row with [method _dress], which gives the highlighted row the OptionTemplate's hover look and the
+## others its normal one; a template whose rows look otherwise overrides [method _dress]. [method _collapse]
+## collapses white space in a text and [method _subtitle] gives a line as one text, both as StoryFlow Editor
+## does.
 
 # Preloaded by path so parsing never depends on the global class name cache,
 # which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
@@ -149,17 +153,19 @@ func _show_state(_state: StoryFlowDialogueState, _how: String) -> void:
 	pass
 
 
-## The option rows on screen, one per shown option, in the state's order. The base binds each row's
-## hover and focus to the highlight, and a BaseButton's press to [method choose].
+## The option rows on screen, one per shown option, in the state's order: by default [member _rows]. The base
+## binds each row's hover and focus to the highlight, and a BaseButton's press to [method choose].
 func _option_controls() -> Array:
-	return []
+	return _rows
 
 
 ## The highlight moved to the option at [param index], -1 for none. Called again after an update redraws
 ## the line, for a template that rebuilt its rows. The only source of an option's lit look: a row's own
-## hover state can outlast the highlight.
-func _on_highlight_changed(_index: int) -> void:
-	pass
+## hover state can outlast the highlight. By default the highlighted row of [member _rows] wears its hover
+## look, as the pointer would give it, and the others their own.
+func _on_highlight_changed(index: int) -> void:
+	for i in _rows.size():
+		_dress(_rows[i], i == index)
 
 
 ## The dialogue log changed. Called once at the end of any frame in which it changed and when the
@@ -705,6 +711,15 @@ func _fit_row(row: Button) -> void:
 ## [param text] with each run of white space made one space and none at either end.
 func _collapse(text: String) -> String:
 	return _white_space.sub(text, " ", true).strip_edges()
+
+
+## The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing
+## while the line has no text.
+static func _subtitle(state: StoryFlowDialogueState) -> String:
+	if state.text.is_empty():
+		return ""
+	var speaker := state.character.name if state.character else ""
+	return state.text if speaker.is_empty() else "%s: %s" % [speaker, state.text]
 
 
 # =============================================================================

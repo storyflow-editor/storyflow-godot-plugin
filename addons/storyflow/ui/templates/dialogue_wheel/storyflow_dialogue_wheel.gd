@@ -71,15 +71,6 @@ func _on_highlight_changed(index: int) -> void:
 	register_tween(_wheel.highlight(index))
 
 
-## The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing
-## while the line has no text.
-static func _subtitle(state: StoryFlowDialogueState) -> String:
-	if state.text.is_empty():
-		return ""
-	var speaker := state.character.name if state.character else ""
-	return state.text if speaker.is_empty() else "%s: %s" % [speaker, state.text]
-
-
 ## Dresses [param row] in the Wheel's hover fill while [param lit] and in its normal fill otherwise, in place of the
 ## OptionTemplate's looks, in every state Godot draws a button in, so its box follows the highlight alone: a row a new
 ## line keeps under a still mouse stays hovered for Godot with no highlight. A box that takes no fill leaves the row to
