@@ -579,12 +579,13 @@ func _test_story_text() -> void:
 	_check("and a row, after its number", row != null and row.text == "1. " + reply and row.get_total_character_count() == ("1. " + reply).length())
 	TranslationServer.remove_translation(catalog)
 
+	# A CRLF shows as one break. Godot 4.6 drops its CR from a RichTextLabel's parsed text, where 4.3 keeps it.
 	var breaks := "One\nTwo\n\nThree  four\t five\r\nsix"
 	stub.set_log([_line(1, breaks, "Mara")])
 	await _settle(ui)
 	var entry := _only_entry(ui)
-	_check("an entry keeps its line breaks and runs of spaces (E13) (got %s)" % JSON.stringify(entry.get_parsed_text() if entry else null),
-		entry != null and entry.get_parsed_text() == "MARA " + breaks and entry.get_line_count() == 5)
+	_check("an entry keeps its line breaks and runs of spaces, a CRLF as one break (E13) (got %s)" % JSON.stringify(entry.get_parsed_text() if entry else null),
+		entry != null and entry.get_parsed_text().replace("\r\n", "\n") == "MARA " + breaks.replace("\r\n", "\n") and entry.get_line_count() == 5)
 	_check("a line apiece, 27 each (got %s)" % _format(entry.get_global_rect() if entry else Rect2()),
 		entry != null and absf(entry.size.y - 5 * LINE_HEIGHT) <= 0.01)
 
