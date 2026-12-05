@@ -1,0 +1,85 @@
+extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
+## The Subtitles dialogue template of StoryFlow Editor's Library: the line at the bottom centre, the replies
+## above it and a footer at the bottom right holding ShowReplies, Leave and Back, drawn over the game with no
+## background.
+##
+## The look lives in storyflow_subtitles.tscn and this script holds behaviour only. The option rows are copies
+## of the scene's hidden OptionTemplate, named Option1, Option2 and so on, so restyling a row means editing that
+## row. The base, storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
+
+## What ShowReplies reads on a line it goes on from.
+@export var skip_line_text := "Skip line"
+
+## The white space StoryFlow Editor collapses in a text (CSS white-space: normal).
+var _white_space := RegEx.create_from_string("[ \\t\\n\\r\\f]+")
+## The option rows on screen, Option1 first.
+var _rows: Array = []
+
+@onready var _line_text: Label = %LineText
+@onready var _options: Container = %Options
+@onready var _option_template: Button = %Options.get_node(^"OptionTemplate")
+@onready var _show_replies: Button = %ShowReplies
+
+
+func _ready() -> void:
+	_show_replies.pressed.connect(advance)
+
+
+func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
+	_line_text.text = _collapse(_subtitle(state))
+	# An empty line shows no text, so the Line shrinks to its padding.
+	_line_text.visible = not _line_text.text.is_empty()
+	_show_options(state.options)
+	# R37: "Skip line" on a line without options that can go on, "Show replies" on a line with options until
+	# they show, hidden once they show. The options show at line entry (there is no typewriter), so a line with
+	# options hides it at once, as does a line that can't go on.
+	_show_replies.text = skip_line_text
+	_show_replies.visible = can_advance_now()
+
+
+func _option_controls() -> Array:
+	return _rows
+
+
+## The highlighted row wears its hover look, as the pointer would give it. The others wear their own.
+func _on_highlight_changed(index: int) -> void:
+	for i in _rows.size():
+		_rows[i].add_theme_stylebox_override("normal", _option_template.get_theme_stylebox("hover" if i == index else "normal"))
+
+
+## The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing
+## while the line has no text.
+static func _subtitle(state: StoryFlowDialogueState) -> String:
+	if state.text.is_empty():
+		return ""
+	var speaker := state.character.name if state.character else ""
+	return state.text if speaker.is_empty() else "%s: %s" % [speaker, state.text]
+
+
+## [param text] with each run of white space made one space and none at either end.
+func _collapse(text: String) -> String:
+	return _white_space.sub(text, " ", true).strip_edges()
+
+
+## Keeps one row per option, each showing its option's text. A row the last line had is kept.
+func _show_options(options: Array) -> void:
+	while _rows.size() > options.size():
+		var gone: Button = _rows.pop_back()
+		_options.remove_child(gone)
+		gone.queue_free()
+	while _rows.size() < options.size():
+		var row := _option_template.duplicate() as Button
+		row.name = "Option%d" % (_rows.size() + 1)
+		row.visible = true
+		row.get_node(^"Text").minimum_size_changed.connect(_fit_row.bind(row))
+		_options.add_child(row)
+		_rows.append(row)
+	for i in options.size():
+		(_rows[i].get_node(^"Text") as Label).text = _collapse(options[i].text)
+
+
+## Makes [param row] as tall as its wrapped text needs, never shorter than the OptionTemplate.
+func _fit_row(row: Button) -> void:
+	var text := row.get_node(^"Text") as Control
+	var needed := text.get_combined_minimum_size().y + text.offset_top - text.offset_bottom
+	row.custom_minimum_size.y = maxf(_option_template.custom_minimum_size.y, needed)

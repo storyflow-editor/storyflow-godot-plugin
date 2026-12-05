@@ -1,0 +1,193 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://addons/storyflow/ui/templates/subtitles/storyflow_subtitles.gd" id="1_script"]
+[ext_resource type="Theme" path="res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres" id="2_theme"]
+[ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Regular.ttf" id="3_rubik"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/option-icon.png" id="4_option_icon"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/keycap-space.png" id="5_keycap_space"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/keycap-esc.png" id="6_keycap_esc"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/back.png" id="7_back"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
+bg_color = Color(0.509804, 0.568627, 0.635294, 0.4)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_lit"]
+bg_color = Color(0.509804, 0.568627, 0.635294, 0.65098)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_row_focus"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_row"]
+line_spacing = 0.0
+font_size = 20
+font_color = Color(0.988235, 0.992157, 0.996078, 1)
+
+[sub_resource type="LabelSettings" id="LabelSettings_line"]
+line_spacing = 0.0
+font_size = 23
+font_color = Color(0.988235, 0.996078, 1, 1)
+shadow_size = 6
+shadow_color = Color(0, 0, 0, 0.8)
+shadow_offset = Vector2(0, 2)
+
+[node name="StoryFlowSubtitles" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+sharp_fonts = Array[Font]([ExtResource("3_rubik")])
+
+[node name="Stage" type="Control" parent="."]
+
+[node name="Column" type="VBoxContainer" parent="Stage"]
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -450.0
+offset_top = -62.0
+offset_right = 450.0
+offset_bottom = -62.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_constants/separation = 0
+
+[node name="Replies" type="MarginContainer" parent="Stage/Column"]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 66
+
+[node name="Options" type="VBoxContainer" parent="Stage/Column/Replies"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="OptionTemplate" type="Button" parent="Stage/Column/Replies/Options"]
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_styles/focus = SubResource("StyleBoxEmpty_row_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_row_lit")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_row_lit")
+theme_override_styles/normal = SubResource("StyleBoxFlat_row")
+
+[node name="Icon" type="TextureRect" parent="Stage/Column/Replies/Options/OptionTemplate"]
+layout_mode = 1
+anchors_preset = 4
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_left = 12.0
+offset_top = -10.0
+offset_right = 32.0
+offset_bottom = 10.0
+grow_vertical = 2
+texture = ExtResource("4_option_icon")
+stretch_mode = 3
+
+[node name="Text" type="Label" parent="Stage/Column/Replies/Options/OptionTemplate"]
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 40.0
+offset_right = -12.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "Tell me what happened."
+label_settings = SubResource("LabelSettings_row")
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Line" type="MarginContainer" parent="Stage/Column"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="LineText" type="Label" parent="Stage/Column/Line"]
+unique_name_in_owner = true
+auto_translate_mode = 2
+layout_mode = 2
+text = "Mara: So, what now?"
+label_settings = SubResource("LabelSettings_line")
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Footer" type="HBoxContainer" parent="Stage"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -24.0
+offset_top = -16.0
+offset_right = -24.0
+offset_bottom = -16.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_constants/separation = 24
+
+[node name="ShowReplies" type="Button" parent="Stage/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+theme_type_variation = &"TemplateIconButton"
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_constants/h_separation = 8
+theme_override_font_sizes/font_size = 16
+text = "Show replies"
+icon = ExtResource("5_keycap_space")
+flat = true
+
+[node name="Corner" type="HBoxContainer" parent="Stage/Footer"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 8
+
+[node name="Leave" type="Button" parent="Stage/Footer/Corner"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"TemplateIconButton"
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_constants/h_separation = 8
+theme_override_font_sizes/font_size = 16
+text = "Leave"
+icon = ExtResource("6_keycap_esc")
+
+[node name="Back" type="Button" parent="Stage/Footer/Corner"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("7_back")
+icon_alignment = 1
+expand_icon = true
