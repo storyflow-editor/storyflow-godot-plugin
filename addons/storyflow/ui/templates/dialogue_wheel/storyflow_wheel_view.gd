@@ -95,11 +95,13 @@ class Segment extends Button:
 	set(value):
 		hub_color = value
 		queue_redraw()
-## The space between a leader's end and its label.
+## The space between a leader's end and its label. At run time a change places the labels again.
 @export var label_gap := 16.0:
 	set(value):
 		label_gap = value
 		queue_redraw()
+		if is_node_ready() and not _in_editor():
+			_layout()
 
 ## Every slot, in the order Play paints those no option takes: slots(6) names all six.
 var _all_slots: Array = WheelLayout.slots(6)

@@ -139,6 +139,7 @@ func _initialize() -> void:
 		await _test_pointer()
 		await _test_pointer_turns_and_rests()
 		await _test_pointer_on_a_second_initialize()
+		await _test_label_gap_at_run_time()
 		await _test_press_dragged_off()
 		await _test_shared_colours()
 		await _test_textured_rows()
@@ -676,6 +677,22 @@ func _test_pointer_on_a_second_initialize() -> void:
 		is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0 and wheel._circle == 0.0 and _lit_options(wheel).is_empty())
 	await _settle(ui)
 	_check("and stays there", is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	await _free_stubbed(pair)
+
+
+## A change of the Wheel's label_gap at run time moves the labels at once, as the Inspector's moves the preview.
+func _test_label_gap_at_run_time() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	stub.show_line(Stub.line("Choose.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	var label := _part(ui, "OptionLabel1") as Label
+	wheel.label_gap = 40.0
+	var want: Dictionary = WheelLayout.geometry(wheel.size.x, wheel.size.y, 40.0).slots["right-top"].label
+	_check("a label_gap of 40 moves Option1's label to x %s at once (got %s)" % [want.x, label.offset_left],
+		is_equal_approx(label.offset_left, want.x) and is_equal_approx(label.offset_right, want.x + want.width))
 	await _free_stubbed(pair)
 
 
