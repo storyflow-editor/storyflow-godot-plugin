@@ -148,7 +148,9 @@ func _ready() -> void:
 
 ## Puts [param texts], one option each, on the slots WheelLayout.slots gives for their count: none for none, and
 ## none for seven or more, which the template lists instead. With [param fresh], for a new line, the pointer starts at
-## rest at angle 0, as Play builds each line's wheel anew.
+## rest at angle 0, as Play builds each line's wheel anew. Otherwise a pointer no motion moves goes where its last
+## motion was taking it: the template stops the motions where they are when it lets its component go, and shows the
+## same line again when it takes one.
 func show_options(texts: Array, fresh: bool) -> void:
 	var slots = WheelLayout.slots(texts.size())
 	_slots = slots if slots != null else []
@@ -162,6 +164,8 @@ func show_options(texts: Array, fresh: bool) -> void:
 			_labels[i].text = texts[i]
 	if fresh:
 		_rest_now()
+	elif not (_running(_turn_tween) or _running(_rest_tween)):
+		_settle_pointer()
 	_layout()
 	_paint()
 
@@ -290,6 +294,15 @@ func _begin_rest() -> void:
 	_motion_to = [_pointer_angle, 0.0, 0.0]
 
 
+## Puts the pointer at once where its motions take it: out at the lit option, or at rest at its angle with none lit.
+func _settle_pointer() -> void:
+	_pointer_out = _lit >= 0
+	_angle = _pointer_angle
+	_arrow = 1.0 if _pointer_out else 0.0
+	_circle = _arrow
+	queue_redraw()
+
+
 ## Puts the pointer at rest at angle 0 at once.
 func _rest_now() -> void:
 	_end(_turn_tween)
@@ -317,6 +330,10 @@ func _move_pointer(progress: float) -> void:
 static func _end(tween: Tween) -> void:
 	if tween and tween.is_valid():
 		tween.kill()
+
+
+static func _running(tween: Tween) -> bool:
+	return tween != null and tween.is_valid() and tween.is_running()
 
 
 # =============================================================================

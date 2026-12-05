@@ -138,6 +138,7 @@ func _initialize() -> void:
 		await _test_listed_options()
 		await _test_pointer()
 		await _test_pointer_turns_and_rests()
+		await _test_pointer_on_a_second_initialize()
 		await _test_press_dragged_off()
 		await _test_shared_colours()
 		await _test_textured_rows()
@@ -647,6 +648,34 @@ func _test_pointer_turns_and_rests() -> void:
 		is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0)
 	await _settle(ui)
 	_check("then slides out to it", is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 1.0 and wheel._circle == 1.0)
+	await _free_stubbed(pair)
+
+
+## The template kills the pointer's motion where it is when it lets its component go, so a second initialize puts the
+## pointer where the highlight has it at once: out at the lit option when one is lit mid-turn, at rest at its angle
+## when the highlight went and the rest was still to come.
+func _test_pointer_on_a_second_initialize() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Choose.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	_key(KEY_DOWN)
+	ui.initialize_with_component(stub)
+	_check("initialized again mid-turn, the pointer is out at Option1 (got %s at %s, circle %s)" % [wheel._angle, wheel._arrow, wheel._circle],
+		is_equal_approx(wheel._angle, -50.0) and wheel._arrow == 1.0 and wheel._circle == 1.0 and wheel._is_lit(0))
+	await _settle(ui)
+	_move(_inside("right-bottom"))
+	await _settle(ui)
+	_move(EMPTY)
+	_check("when the hover goes the pointer waits out a moment", wheel._arrow == 1.0 and not ui.is_settled())
+	ui.initialize_with_component(stub)
+	_check("initialized again then, the pointer is at rest at its angle (got %s at %s, circle %s)" % [wheel._angle, wheel._arrow, wheel._circle],
+		is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0 and wheel._circle == 0.0 and _lit_options(wheel).is_empty())
+	await _settle(ui)
+	_check("and stays there", is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0 and wheel._circle == 0.0)
 	await _free_stubbed(pair)
 
 
