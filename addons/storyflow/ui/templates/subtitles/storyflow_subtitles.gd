@@ -98,10 +98,11 @@ func _fit_line() -> void:
 	_line.offset_right = width / 2.0
 
 
-## Hangs the replies from the Line's top, wherever its height puts it.
+## Hangs the replies from the Line's top, wherever its height and its offsets put it. The Column is 0 tall, so
+## its bottom, where the replies are anchored, is its origin.
 func _hang_replies() -> void:
-	_replies.offset_top = -_line.size.y
-	_replies.offset_bottom = -_line.size.y
+	_replies.offset_top = _line.position.y
+	_replies.offset_bottom = _line.position.y
 
 
 ## Makes [param row] as tall as its wrapped text needs, never shorter than the OptionTemplate.

@@ -7,8 +7,9 @@ extends SceneTree
 ## ShowReplies twice, the first option twice, then Back. At each state every part shown sits where the sheet's
 ## section 5 measured it, with the engine footer of ruling E7, and every other part is absent. Then, with
 ## tests/template_test_stub.gd: ShowReplies on lines that can't go on (R37, E11), story text that looks like
-## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row, the rows' looks and a
-## portrait stage, where the Line keeps the sheet's side margins.
+## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row, the rows' looks, a keyboard
+## highlight ending with its line, a Line a restyle lifts and a portrait stage, where the Line keeps the sheet's
+## side margins.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_subtitles.gd
@@ -77,6 +78,8 @@ func _initialize() -> void:
 		await _test_line_text()
 		await _test_empty_line_and_wrapped_row()
 		await _test_row_looks()
+		await _test_highlight_ends_with_its_line()
+		await _test_lifted_line()
 		await _test_narrow_stage()
 		root.remove_child(viewport)
 		viewport.free()
@@ -109,11 +112,14 @@ func _dispose(component: Node) -> void:
 	await process_frame
 
 
-## A Subtitles the stub drives, in the viewport, with a dialogue started.
-func _stubbed() -> Array:
+## A Subtitles the stub drives, in the viewport, with a dialogue started. [param restyle], when given, is called
+## with the scene's root before it enters the tree, as a restyled .tscn would be.
+func _stubbed(restyle := Callable()) -> Array:
 	var stub: Node = Stub.new()
 	viewport.add_child(stub)
 	var ui := scene.instantiate()
+	if restyle.is_valid():
+		restyle.call(ui)
 	ui.initialize_with_component(stub)
 	viewport.add_child(ui)
 	stub.start()
@@ -468,6 +474,40 @@ func _test_row_looks() -> void:
 	await process_frame
 	rows = [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
 	_check("a new line's rows draw the normal fill", rows.all(func(row): return _fill(row).is_equal_approx(ROW_FILL)))
+	await _free_stubbed(pair)
+
+
+## A keyboard highlight ends with its line. With the pointer away from the rows, Down lights Option1; the next
+## line, which keeps that row, shows it with the normal fill again (the base's reset on a fresh line, then the
+## template's _on_highlight_changed).
+func _test_highlight_ends_with_its_line() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Pick one.", ["A.", "B."]))
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_check("Down lights Option1", _fill(_part(ui, "Option1")).is_equal_approx(ROW_LIT))
+	stub.show_line(Stub.line("Pick again.", ["C.", "D."]))
+	await _settle(ui)
+	_check("the next line's Option1 draws the normal fill", _fill(_part(ui, "Option1")).is_equal_approx(ROW_FILL))
+	await _free_stubbed(pair)
+
+
+## A restyle that lifts the Line by its offset_bottom in the .tscn needs no code: the replies still hang directly
+## above it, the Options ending 66 above its top.
+func _test_lifted_line() -> void:
+	var pair := _stubbed(func(root_node: Node): _part(root_node, "Line").offset_bottom = -100.0)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	stub.show_line(Stub.line("Well?", ["Yes.", "No."]))
+	await _settle(ui)
+	var line := _part(ui, "Line").get_global_rect()
+	var options := _part(ui, "Options").get_global_rect()
+	_check("the lifted Line ends 100 higher, at 918 (got %s)" % _format(line), absf(line.end.y - 918.0) <= 0.01)
+	_check("and the replies hang directly above it, the Options ending 66 above its top (got %s)" % _format(options),
+		absf(line.position.y - options.end.y - 66.0) <= 0.01)
 	await _free_stubbed(pair)
 
 
