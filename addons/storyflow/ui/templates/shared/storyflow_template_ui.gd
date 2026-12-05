@@ -330,10 +330,11 @@ func _apply_scale() -> void:
 ## Draws [param font] at [param oversampling] and keeps the lines of each font over it in [param texts] as tall as at
 ## oversampling 1 at each of their sizes. Godot measures a font at the whole pixel size it draws it, so at another
 ## oversampling each line would come out a little taller or shorter in design units (Rubik 23 is 28 at 1080p and 30 at
-## 720p) and the layout would move. Those heights come from a copy of the font at oversampling 1, so the lines another
-## template keeps in it stay as they are. An MSDF font or a font of fixed size measures every size from one entry and
-## scales it, so a height set for one size would reach every other: its lines keep the heights Godot gives them, which
-## never move with the oversampling for an MSDF font.
+## 720p) and the layout would move. Those heights come from a new font of the file's data and face at oversampling 1,
+## which holds none of the glyphs drawn in the file, so the lines another template keeps in it stay as they are. An MSDF
+## font or a font of fixed size measures every size from one entry and scales it, so a height set for one size would
+## reach every other: its lines keep the heights Godot gives them, which never move with the oversampling for an MSDF
+## font.
 static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> void:
 	var variation := font as FontVariation
 	if variation:
@@ -346,7 +347,10 @@ static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> v
 	file.oversampling = oversampling
 	if oversampling == 1.0 or not texts.has(file) or file.multichannel_signed_distance_field or file.fixed_size > 0:
 		return
-	var unscaled := file.duplicate() as FontFile
+	# Not a duplicate(): that would copy every glyph the file holds, which is every glyph drawn in it so far.
+	var unscaled := FontFile.new()
+	unscaled.data = file.data
+	unscaled.set_face_index(0, file.get_face_index(0))
 	unscaled.oversampling = 1.0
 	var server := TextServerManager.get_primary_interface()
 	for used in texts[file]:

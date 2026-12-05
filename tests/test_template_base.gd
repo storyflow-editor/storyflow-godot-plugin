@@ -3,8 +3,9 @@ extends SceneTree
 ## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
 ## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
 ## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
-## shapes, the line heights of text in the templates' fonts at each scale and in MSDF and fixed size copies of them
-## (on templates of text alone), Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
+## shapes, the line heights of text in the templates' fonts at each scale and in MSDF and fixed size copies of them,
+## and that measuring them reads none of the glyphs the fonts hold (on templates of text alone), Back and Leave, the
+## keys and the highlight, the pointer and the wheel, clicks on the stage, input
 ## while the options fade in, keys pressed or the wheel turned with Ctrl, Alt or Meta held, keys read by their
 ## label or their place and a second initialize. Then Leave, Back or a restart in the middle of a fade.
 ## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio
@@ -223,6 +224,17 @@ class TextTemplate extends "res://addons/storyflow/ui/templates/shared/storyflow
 		return variation
 
 
+## A FontFile that counts the reads of its glyph cache through its storage properties (cache/...), which a duplicate()
+## of it makes for every glyph it holds.
+class CountingFont extends FontFile:
+	var cache_reads := 0
+
+	func _get(property: StringName) -> Variant:
+		if String(property).begins_with("cache/"):
+			cache_reads += 1
+		return null
+
+
 func _initialize() -> void:
 	await process_frame
 	manager = Manager.new()
@@ -241,6 +253,7 @@ func _initialize() -> void:
 	await _test_scale()
 	await _test_line_heights()
 	await _test_msdf_and_fixed_size_fonts()
+	await _test_glyph_caches_stay_put()
 	await _test_back_and_leave()
 	await _test_keys()
 	await _test_pointer_and_wheel()
@@ -526,6 +539,44 @@ func _test_msdf_and_fixed_size_fonts() -> void:
 	_check("at 1280x720 a font of fixed size keeps the heights Godot gives it (got %s, Godot's %s)" % [got, own], got == own)
 	viewport.remove_child(fixed)
 	fixed.free()
+	viewport.size = Vector2i(1920, 1080)
+	await process_frame
+
+
+## The component makes a template for each dialogue, so each dialogue that starts at a scale other than 1080p measures
+## its fonts at oversampling 1 again, while they hold every glyph drawn in them so far. That reads none of those glyphs,
+## and the texts keep their 1080p heights.
+func _test_glyph_caches_stay_put() -> void:
+	var fonts: Array[CountingFont] = []
+	for file in ["Rubik-Regular.ttf", "Rubik-Bold.ttf"]:
+		var font := CountingFont.new()
+		font.data = (load(SHARED + "fonts/" + file) as FontFile).data
+		fonts.append(font)
+	var earlier := TextTemplate.new(fonts[0], fonts[1])
+	viewport.add_child(earlier)
+	# No component shows the template, so the base hides it.
+	earlier.visible = true
+	await process_frame
+	await process_frame
+	var at_1080: Array = earlier.heights()
+	# The earlier dialogue goes on at 720p, where its glyphs are drawn again, and ends.
+	viewport.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	viewport.remove_child(earlier)
+	earlier.free()
+	for font in fonts:
+		font.cache_reads = 0
+	var text := TextTemplate.new(fonts[0], fonts[1])
+	viewport.add_child(text)
+	text.visible = true
+	await process_frame
+	await process_frame
+	var reads := fonts.map(func(font: CountingFont) -> int: return font.cache_reads)
+	_check("a dialogue that starts at 1280x720 reads none of the glyphs its fonts hold (got %s reads)" % [reads], reads == [0, 0])
+	_check("and its texts are as tall as at 1080 (got %s, %s at 1080)" % [text.heights(), at_1080], text.heights() == at_1080)
+	viewport.remove_child(text)
+	text.free()
 	viewport.size = Vector2i(1920, 1080)
 	await process_frame
 
