@@ -86,9 +86,23 @@ class EditorWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/st
 		fills.append(fill)
 		super(part, fill)
 
-	func _draw_pointer() -> void:
+	func _draw_pointer(ink: Color) -> void:
 		pointers.append([_angle, _arrow, _circle])
-		super()
+		super(ink)
+
+
+## The Wheel at run time, noting the colour it draws each rim and the pointer in, for [method _test_shared_colours].
+class InkedWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd":
+	var rim_inks := []
+	var pointer_inks := []
+
+	func _draw_rim(edge: String, ink: Color) -> void:
+		rim_inks.append(ink)
+		super(edge, ink)
+
+	func _draw_pointer(ink: Color) -> void:
+		pointer_inks.append(ink)
+		super(ink)
 
 
 func _initialize() -> void:
@@ -648,13 +662,16 @@ func _test_press_dragged_off() -> void:
 
 
 ## Section 7, item 2: the list wears the Wheel's colours, so one value restyles the ring and the list. With the Wheel's
-## hover fill and hover text restyled, a list row's normal look is the Wheel's normal fill and text, and its highlight
-## and hover wear the restyled ones, as the ring's labels do.
+## fills and hover text restyled, a list row's normal look is the Wheel's normal fill and text, and its highlight and
+## hover wear the restyled ones, as the ring's labels do. The rims draw in the restyled normal fill and the pointer in
+## the restyled hover text, as Play draws them.
 func _test_shared_colours() -> void:
+	var normal_fill := Color("#c0406080")
 	var hover_fill := Color("#2080ffcc")
 	var hover_text := Color("#40ff40")
 	var restyle := func(root_node: Node):
-		var wheel = root_node.get_node("Stage").find_child("Wheel", true, false)
+		var wheel = _inked(root_node.get_node("Stage").find_child("Wheel", true, false))
+		wheel.normal_fill = normal_fill
 		wheel.hover_fill = hover_fill
 		wheel.hover_text = hover_text
 	var pair := _stubbed(restyle)
@@ -682,7 +699,25 @@ func _test_shared_colours() -> void:
 	await _settle(ui)
 	_key(KEY_DOWN)
 	_check("and so does the ring's highlighted label", _ink(_part(ui, "OptionLabel1") as Label) == hover_text)
+	await _settle(ui)
+	_check("the rims draw in the restyled normal fill, its alpha kept (got %s)" % [wheel.rim_inks],
+		not wheel.rim_inks.is_empty() and wheel.rim_inks.all(func(ink: Color) -> bool: return ink == normal_fill))
+	_check("and the pointer in the restyled hover text, at rest and out (got %s)" % [wheel.pointer_inks],
+		not wheel.pointer_inks.is_empty() and wheel.pointer_inks.all(func(ink: Color) -> bool: return ink == hover_text)
+		and wheel._arrow == 1.0)
 	await _free_stubbed(pair)
+
+
+## [param wheel], the scene's Wheel out of the tree, as an [InkedWheel] with every saved value it had.
+func _inked(wheel: Control) -> Control:
+	var exports := {}
+	for property in wheel.get_property_list():
+		if (property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE) != 0 and (property.usage & PROPERTY_USAGE_STORAGE) != 0:
+			exports[property.name] = wheel.get(property.name)
+	wheel.set_script(InkedWheel)
+	for property in exports:
+		wheel.set(property, exports[property])
+	return wheel
 
 
 ## E13: story text shows exactly as written on the Line, a label and a row, even where a game's own translation
@@ -759,7 +794,7 @@ func _test_editor_preview() -> void:
 	_check("it makes no buttons (got %s)" % [_child_names(wheel)], _child_names(wheel) == children)
 	_check("and connects nothing", wheel.resized.get_connections().is_empty())
 	_check("and leaves its exports and its labels as the scene holds them", _saved(wheel) == held)
-	for property in ["normal_fill", "hover_fill", "disabled_fill", "hub_color", "rim_color", "pointer_color", "label_gap"]:
+	for property in ["normal_fill", "hover_fill", "disabled_fill", "hover_text", "hub_color", "label_gap"]:
 		var was = wheel.get(property)
 		wheel.fills.clear()
 		wheel.set(property, Color("#20a0ff80") if was is Color else was + 4.0)

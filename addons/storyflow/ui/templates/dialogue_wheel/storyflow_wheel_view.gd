@@ -6,12 +6,14 @@ extends Control
 ## and the highlight ([method highlight]).
 ##
 ## Every point, box, angle and pointer transform comes from storyflow_wheel_layout.gd, the port of StoryFlow Editor's
-## runtime-layout.js, for this Control's size and [member label_gap]. Every colour is one of the exports below, which
-## the template's list of seven or more options wears too, so one value restyles both. [method _draw] paints in the
-## order Play appends the parts: each option's segment, its shade and its leader; the slots no option takes and the
-## two stretches that close the ring, each with its shade; the hub; the outer rim, then the inner one; the pointer's
-## rest circle, then its arrow. The labels are the Labels OptionLabel1 to OptionLabel6 under it, whose font and size
-## the scene sets: the Wheel places, aligns and colours them.
+## runtime-layout.js, for this Control's size and [member label_gap]. Every colour comes from the exports below, which
+## the template's list of seven or more options wears too, so one value restyles both. As in Play, the rims take the
+## normal fill with its alpha and the hub's near edge takes its colour, while the pointer takes the hover text colour.
+## Neither the rims nor the pointer has a colour of its own. [method _draw] paints in the order Play appends the parts:
+## each option's segment, its shade and its leader; the slots no option takes and the two stretches that close the ring,
+## each with its shade; the hub; the outer rim, then the inner one; the pointer's rest circle, then its arrow. The
+## labels are the Labels OptionLabel1 to OptionLabel6 under it, whose font and size the scene sets: the Wheel places,
+## aligns and colours them.
 ##
 ## The Wheel makes a button for each option, Option1 to Option6, at its segment's box. A button takes a point on its
 ## segment's polygon or in its label's box, so hovering or clicking either acts on the option. The rest of the Wheel
@@ -56,8 +58,8 @@ class Segment extends Button:
 
 
 ## The fills an option's segment, its leader and its row in the list of seven or more options wear. The highlighted
-## option wears the hover fill. The hub's near edge takes the normal fill's colour. Each export the ring draws with
-## redraws it when it changes.
+## option wears the hover fill. The rims take the normal fill, alpha kept, and the hub's near edge its colour. Each
+## export the ring draws with redraws it when it changes.
 @export var normal_fill := Color("#8291a28c"):
 	set(value):
 		normal_fill = value
@@ -71,25 +73,25 @@ class Segment extends Button:
 	set(value):
 		disabled_fill = value
 		queue_redraw()
-## The colours an option's label and its row's text wear. The highlighted option wears the hover colour.
-@export var normal_text := Color("#fcfdfe")
-@export var hover_text := Color("#ff8a1f")
+## The colours an option's label and its row's text wear. The highlighted option wears the hover colour, which the
+## pointer is drawn in too: its arrow and its rest circle, which it dims. At run time a change colours the labels again.
+@export var normal_text := Color("#fcfdfe"):
+	set(value):
+		normal_text = value
+		queue_redraw()
+		if not _in_editor():
+			_paint()
+@export var hover_text := Color("#ff8a1f"):
+	set(value):
+		hover_text = value
+		queue_redraw()
+		if not _in_editor():
+			_paint()
 ## The hub's far (top) colour, drawn at the layout's HUB.FAR alpha. The hub fades to the normal fill's colour at
 ## HUB.NEAR alpha at its near edge.
 @export var hub_color := Color("#07090c"):
 	set(value):
 		hub_color = value
-		queue_redraw()
-## The colour of the two rims along the ring's edges. StoryFlow Editor draws them in the normal fill.
-@export var rim_color := Color("#8291a28c"):
-	set(value):
-		rim_color = value
-		queue_redraw()
-## The pointer's colour: its arrow's and its rest circle's, which it dims. StoryFlow Editor draws it in the hover
-## text colour.
-@export var pointer_color := Color("#ff8a1f"):
-	set(value):
-		pointer_color = value
 		queue_redraw()
 ## The space between a leader's end and its label.
 @export var label_gap := 16.0:
@@ -309,7 +311,7 @@ func _draw() -> void:
 	if _slots.is_empty():
 		return
 	_draw_ring(_slots, _is_lit)
-	_draw_pointer()
+	_draw_pointer(hover_text)
 
 
 ## What the Godot editor shows: the ring at rest with [constant PREVIEW_OPTIONS] options and none lit, for this
@@ -318,12 +320,13 @@ func _draw() -> void:
 func _draw_preview() -> void:
 	_geometry = WheelLayout.geometry(size.x, size.y, label_gap)
 	_draw_ring(WheelLayout.slots(PREVIEW_OPTIONS), func(_index: int) -> bool: return false)
-	_draw_pointer()
+	_draw_pointer(hover_text)
 
 
 ## The ring with an option on each of [param slots], in order: each option's segment in the hover fill where
 ## [param lit] says so for its index and in the normal fill otherwise, with its shade and its leader; the slots no
-## option takes and the two stretches, each with its shade; the hub; the outer rim, then the inner one.
+## option takes and the two stretches, each with its shade; the hub; the outer rim, then the inner one, both in the
+## normal fill.
 func _draw_ring(slots: Array, lit: Callable) -> void:
 	for i in slots.size():
 		var part: Dictionary = _geometry.slots[slots[i]]
@@ -336,8 +339,8 @@ func _draw_ring(slots: Array, lit: Callable) -> void:
 	_draw_section(_geometry.stretches.top, disabled_fill)
 	_draw_section(_geometry.stretches.bottom, disabled_fill)
 	_draw_hub()
-	_draw_rim("outer")
-	_draw_rim("inner")
+	_draw_rim("outer", normal_fill)
+	_draw_rim("inner", normal_fill)
 
 
 ## A segment or a stretch in [param fill], its shade over it: the light, then the shadow.
@@ -397,25 +400,25 @@ func _draw_hub() -> void:
 	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, points, colors)
 
 
-## The [param edge] rim, "outer" or "inner": a line WHEEL.RIM wide just inside the ellipse of WheelLayout.rim_rect, as
-## a CSS border draws it.
-func _draw_rim(edge: String) -> void:
+## The [param edge] rim, "outer" or "inner", in [param ink]: a line WHEEL.RIM wide just inside the ellipse of
+## WheelLayout.rim_rect, as a CSS border draws it.
+func _draw_rim(edge: String, ink: Color) -> void:
 	var box := WheelLayout.rim_rect(_geometry, edge)
 	var width: float = WheelLayout.WHEEL.RIM
 	var points := _ellipse(box.get_center(), (box.size - Vector2(width, width)) / 2.0)
 	points.append(points[0])
-	draw_polyline(points, rim_color, width, true)
+	draw_polyline(points, ink, width, true)
 
 
-## The pointer in [member pointer_color]: the rest circle, shrinking and fading as the arrow comes out, then the arrow,
-## turned to its angle and slid out along it in the ring's tilted plane as wheelPointerTurnCss transforms it.
-func _draw_pointer() -> void:
+## The pointer in [param ink]: the rest circle, shrinking and fading as the arrow comes out, then the arrow, turned to
+## its angle and slid out along it in the ring's tilted plane as wheelPointerTurnCss transforms it.
+func _draw_pointer(ink: Color) -> void:
 	var pointer: Dictionary = WheelLayout.WHEEL_POINTER
 	var circle_alpha := lerpf(pointer.REST_OPACITY, 0.0, _circle)
 	if circle_alpha > 0.0:
 		var circle := WheelLayout.pointer_circle_rect(_geometry)
 		var radii := circle.size / 2.0 * lerpf(1.0, pointer.IN_SCALE, _circle)
-		draw_colored_polygon(_ellipse(circle.get_center(), radii), Color(pointer_color, pointer_color.a * circle_alpha))
+		draw_colored_polygon(_ellipse(circle.get_center(), radii), Color(ink, ink.a * circle_alpha))
 	if _arrow <= 0.0:
 		return
 	var box := WheelLayout.pointer_box(_geometry)
@@ -424,7 +427,7 @@ func _draw_pointer() -> void:
 		* Transform2D(deg_to_rad(_angle), Vector2.ZERO) \
 		* Transform2D(0.0, Vector2(grow, grow), 0.0, Vector2(WheelLayout.pointer_out(_geometry) * _arrow, 0.0)) \
 		* Transform2D(0.0, -box.size / 2.0)
-	draw_colored_polygon(turned * WheelLayout.pointer_points(_geometry), Color(pointer_color, pointer_color.a * _arrow))
+	draw_colored_polygon(turned * WheelLayout.pointer_points(_geometry), Color(ink, ink.a * _arrow))
 
 
 ## [param shape]'s outline on the Wheel: its points, which are in its box, moved to the box's place.

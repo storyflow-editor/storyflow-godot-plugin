@@ -44,8 +44,8 @@ const WHEEL := {
 
 ## The wheel's pointer, as runtime-layout.js gives it: at rest a circle in the hub, dimmed to
 ## [code]REST_OPACITY[/code]; with an option highlighted an arrowhead out of the hub, pointing to the
-## middle of that option's segment. Both lie in the ring's plane, squashed to [code]TILT[/code] about
-## the hub's centre.
+## middle of that option's segment at full strength. Both lie in the ring's plane, squashed to
+## [code]TILT[/code] about the hub's centre.
 ##
 ## [code]POINTS[/code] is the arrow's outline pointing right, in outer radii about its own middle with
 ## y down: the tip, a back corner, the notch and the other back corner. Its box is a square on the hub,
@@ -186,7 +186,8 @@ static func rim_rect(g: Dictionary, edge: String) -> Rect2:
 ## The pointer's arrow on [param g] ([method geometry]'s): its square box, centred on the hub's centre
 ## (cx, hy). The runtime's wheelPointerTurnCss transforms the box about its centre, outermost first:
 ## scaleY(TILT), rotate(the [method pointer_turn] angle), translateX([method pointer_out] out, 0 at
-## rest) and scale(1 out, [code]IN_SCALE[/code] at rest).
+## rest) and scale(1 out, [code]IN_SCALE[/code] at rest). It shows the arrow at opacity 1 out and 0
+## at rest.
 static func pointer_box(g: Dictionary) -> Rect2:
 	var h: float = WHEEL_POINTER.BOX * g.outer
 	return Rect2(_px3(g.cx - h), _px3(g.hy - h), _px3(2.0 * h), _px3(2.0 * h))

@@ -91,8 +91,6 @@ disabled_fill = Color(0.509804, 0.568627, 0.635294, 0.2)
 normal_text = Color(0.988235, 0.992157, 0.996078, 1)
 hover_text = Color(1, 0.541176, 0.121569, 1)
 hub_color = Color(0.027451, 0.0352941, 0.0470588, 1)
-rim_color = Color(0.509804, 0.568627, 0.635294, 0.54902)
-pointer_color = Color(1, 0.541176, 0.121569, 1)
 label_gap = 16.0
 
 [node name="OptionLabel1" type="Label" parent="Stage/Options/Wheel"]
