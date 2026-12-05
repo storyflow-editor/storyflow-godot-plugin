@@ -517,9 +517,12 @@ func _on_option_left(row: Control) -> void:
 
 
 ## The pointer's first motion over a row it has not entered since the line showed, one a new line put under the still
-## pointer, highlights it as entering does. Later motions over it leave the highlight alone, as hover does.
+## pointer, highlights it as entering does. Later motions over it leave the highlight alone, as hover does. A motion
+## counts only while the row is the control under the pointer: with a button held, Godot sends every motion to the
+## pressed row, even once the pointer has left it.
 func _on_option_input(event: InputEvent, row: Control) -> void:
-	if event is InputEventMouseMotion and row.get_instance_id() != _pointer_row:
+	if event is InputEventMouseMotion and row.get_instance_id() != _pointer_row \
+			and get_viewport().gui_get_hovered_control() == row:
 		_on_option_hovered(row)
 
 

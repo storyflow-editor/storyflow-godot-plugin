@@ -163,6 +163,8 @@ func _initialize() -> void:
 	await _test_with_stub()
 	await _test_press_on_a_kept_row_mid_fade()
 	await _test_first_motion_over_a_kept_row()
+	await _test_press_dragged_off_an_option()
+	await _test_press_dragged_onto_another_option()
 	root.remove_child(viewport)
 	viewport.free()
 	await process_frame
@@ -258,6 +260,15 @@ func _move(at: Vector2) -> void:
 	var event := InputEventMouseMotion.new()
 	event.position = at
 	event.global_position = at
+	viewport.push_input(event)
+
+
+## Pushes a motion to [param at] with the left button held.
+func _drag(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
 	viewport.push_input(event)
 
 
@@ -770,6 +781,64 @@ func _test_first_motion_over_a_kept_row() -> void:
 	_check("a later motion over it leaves the highlight the keys moved", _highlight_is(ui, 2))
 	_key(KEY_ENTER)
 	_check("and Enter chooses the highlighted option", stub.calls == [["choose", "option-3"]])
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()
+
+
+## While the button is held Godot sends every motion to the pressed row, even once the pointer has left it. A press
+## dragged off its option still loses the highlight hover gave as the pointer leaves, its release away from the row
+## chooses nothing and Enter after it chooses nothing.
+func _test_press_dragged_off_an_option() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := template_scene.instantiate()
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_move(_center(ui.rows[1]))
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_LEFT, true, false)
+	_check("a press on the hovered row keeps it highlighted", _highlight_is(ui, 1))
+	_drag(EMPTY)
+	_check("dragged off it with the button held, the press leaves nothing highlighted", _highlight_is(ui, -1))
+	_drag(EMPTY + Vector2(6, 3))
+	_check("and so does the next held motion away from it", _highlight_is(ui, -1))
+	_button(EMPTY + Vector2(6, 3), MOUSE_BUTTON_LEFT, false, true)
+	_move(EMPTY + Vector2(12, 6))
+	_check("let go away from the row, the press chooses nothing and nothing is highlighted", stub.calls.is_empty() and _highlight_is(ui, -1))
+	_key(KEY_ENTER)
+	_check("so Enter chooses nothing", stub.calls.is_empty())
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()
+
+
+## A press dragged from one option onto another highlights the one under the pointer, as hover does, though Godot
+## sends the held motions to the pressed row. Its release there chooses nothing, and Enter then chooses the option
+## under the pointer.
+func _test_press_dragged_onto_another_option() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := template_scene.instantiate()
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_move(_center(ui.rows[0]))
+	_button(_center(ui.rows[0]), MOUSE_BUTTON_LEFT, true, false)
+	_drag(_center(ui.rows[2]))
+	_check("a press dragged onto another row highlights the row under the pointer", _highlight_is(ui, 2))
+	_drag(_center(ui.rows[2]) + Vector2(5, 2))
+	_check("and keeps it there as the held pointer moves over it", _highlight_is(ui, 2))
+	_button(_center(ui.rows[2]) + Vector2(5, 2), MOUSE_BUTTON_LEFT, false, true)
+	_check("let go there, the press chooses nothing", stub.calls.is_empty() and _highlight_is(ui, 2))
+	_key(KEY_ENTER)
+	_check("and Enter chooses the option under the pointer", stub.calls == [["choose", "option-3"]])
 	viewport.remove_child(ui)
 	ui.free()
 	viewport.remove_child(stub)

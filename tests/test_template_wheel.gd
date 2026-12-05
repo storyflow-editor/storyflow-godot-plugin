@@ -8,8 +8,8 @@ extends SceneTree
 ## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
 ## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
 ## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
-## past the count, the pointer following the highlight (section 4.6), the colours the list shares with the ring
-## (section 7, item 2) and story text shown as written and collapsed (E13).
+## past the count, the pointer following the highlight (section 4.6), a press dragged off its segment, the colours the
+## list shares with the ring (section 7, item 2) and story text shown as written and collapsed (E13).
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##
@@ -114,6 +114,7 @@ func _initialize() -> void:
 		await _test_listed_options()
 		await _test_pointer()
 		await _test_pointer_turns_and_rests()
+		await _test_press_dragged_off()
 		await _test_shared_colours()
 		await _test_story_text()
 		await _test_editor_preview()
@@ -293,6 +294,25 @@ func _move(at: Vector2) -> void:
 	var event := InputEventMouseMotion.new()
 	event.position = at
 	event.global_position = at
+	viewport.push_input(event)
+
+
+## Pushes a motion to [param at] with the left button held.
+func _drag(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	viewport.push_input(event)
+
+
+## Pushes a press of the left button at [param at] while [param down], else its release.
+func _button(at: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = at
+	event.global_position = at
+	event.pressed = down
 	viewport.push_input(event)
 
 
@@ -593,6 +613,37 @@ func _test_pointer_turns_and_rests() -> void:
 		is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0)
 	await _settle(ui)
 	_check("then slides out to it", is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 1.0 and wheel._circle == 1.0)
+	await _free_stubbed(pair)
+
+
+## A press on a segment dragged off it with the button held, as Play has it: Godot sends the held motions to the
+## segment even once the pointer has left it, yet the option goes unlit and the pointer comes to rest with the hover the
+## highlight came from. The release away from it chooses nothing, and neither does Enter after it.
+func _test_press_dragged_off() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Choose.", ["A.", "B.", "C.", "D.", "E.", "F."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	var at := _inside("right-middle")
+	_move(at)
+	await _settle(ui)
+	_check("hovering Option2 lights it and sends the pointer out to it", _lit_options(wheel) == [1] and wheel._arrow == 1.0)
+	_button(at, true)
+	_drag(EMPTY)
+	await _settle(ui)
+	_check("dragged off it with the button held, the press leaves no option lit, none highlighted and the pointer at rest (got lit %s, highlight %d, arrow %s)"
+		% [_lit_options(wheel), ui._highlight, wheel._arrow],
+		_lit_options(wheel).is_empty() and _unlit_labels(ui, wheel) and ui._highlight == -1 and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	_button(EMPTY, false)
+	_move(EMPTY + Vector2(20, 10))
+	await _settle(ui)
+	_check("let go away from it, the press chooses nothing and leaves no option lit (got lit %s, arrow %s)" % [_lit_options(wheel), wheel._arrow],
+		stub.calls.is_empty() and _lit_options(wheel).is_empty() and wheel._arrow == 0.0)
+	_key(KEY_ENTER)
+	_check("so Enter chooses nothing", stub.calls.is_empty())
 	await _free_stubbed(pair)
 
 

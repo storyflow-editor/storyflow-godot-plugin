@@ -238,6 +238,15 @@ func _move(at: Vector2) -> void:
 	viewport.push_input(event)
 
 
+## Pushes a motion to [param at] with the left button held.
+func _drag(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	viewport.push_input(event)
+
+
 func _click(at: Vector2) -> void:
 	_move(at)
 	_button(at, true, true)
@@ -480,7 +489,8 @@ func _test_empty_line_and_wrapped_row() -> void:
 
 
 ## The rows' looks: the normal fill, the hover fill under the pointer, on the highlighted row (section 7 item 4)
-## and while pressed (E10), with nothing drawn over the highlighted row.
+## and while pressed (E10), with nothing drawn over the highlighted row. A press dragged off its row leaves every
+## row in the normal fill with nothing highlighted, as Play does.
 func _test_row_looks() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
@@ -499,9 +509,17 @@ func _test_row_looks() -> void:
 	_check("the row under the pointer draws the hover fill", _fill(rows[2]).is_equal_approx(ROW_LIT) and _fill(rows[1]).is_equal_approx(ROW_FILL))
 	_button(_center(rows[2]), true, false)
 	_check("a pressed row draws the hover fill (E10)", (rows[2] as Button).get_draw_mode() == BaseButton.DRAW_PRESSED and _fill(rows[2]).is_equal_approx(ROW_LIT))
-	_move(EMPTY)
+	# Godot sends the held motions to the pressed row even once the pointer has left it.
+	_drag(EMPTY)
+	_check("dragged off its row with the button held, the press leaves nothing highlighted and every row draws the normal fill (got %s, highlight %d)"
+		% [_fills(ui), ui._highlight],
+		ui._highlight == -1 and _fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)))
 	_button(EMPTY, false, true)
 	_check("released away from its row the press chooses nothing", stub.calls.is_empty())
+	_check("and every row still draws the normal fill with nothing highlighted (got %s, highlight %d)" % [_fills(ui), ui._highlight],
+		ui._highlight == -1 and _fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)))
+	_key(KEY_ENTER)
+	_check("so Enter chooses nothing", stub.calls.is_empty())
 	stub.show_line(Stub.line("Pick again.", ["D.", "E.", "F."]))
 	await process_frame
 	rows = [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
