@@ -8,9 +8,9 @@ extends SceneTree
 ## Enter, then Back. At each state every part shown sits where the sheet's section 5 measured it, with the engine
 ## footer of ruling E7, and every other part is absent. Then, with
 ## tests/template_test_stub.gd: ShowReplies on lines that can't go on (R37, E11), story text that looks like
-## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row, the rows' looks, a keyboard
-## highlight ending with its line, a Line a restyle lifts and a portrait stage, where the Line keeps the sheet's
-## side margins.
+## markup, white space and a long word (Review Focus 2), the Line's shadow and the text colours, an empty line, a
+## wrapped row, the rows' looks, a keyboard highlight ending with its line, a Line a restyle lifts and a portrait
+## stage, where the Line keeps the sheet's side margins.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_subtitles.gd
@@ -80,6 +80,7 @@ func _initialize() -> void:
 		await _test_parity_walk()
 		await _test_show_replies()
 		await _test_line_text()
+		await _test_line_shadow_and_text_colours()
 		await _test_empty_line_and_wrapped_row()
 		await _test_row_looks()
 		await _test_highlight_ends_with_its_line()
@@ -447,6 +448,28 @@ func _test_line_text() -> void:
 		and box.encloses(line.get_global_rect()))
 	_check("and grows to hold every line", line.size.y >= line.get_line_count() * line.get_line_height() - 0.01
 		and absf(box.size.y - line.size.y - 20.0) <= 0.01)
+	await _free_stubbed(pair)
+
+
+## The sheet's section 3 and item 7.7: the Line's text is #fcfeff with a shadow 2 down, blurred 6, in black at 0.8, and
+## the rows' text is #fcfdfe with none. The captures run over black, where the shadow can't be seen, so it is held here.
+func _test_line_shadow_and_text_colours() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	stub.show_line(Stub.line("Pick one.", ["A."]))
+	await _settle(ui)
+	var line := _inner(_part(ui, "Line"), "Label") as Label
+	var look := line.label_settings if line else null
+	_check("the Line's text is #fcfeff (got %s)" % [look.font_color if look else null],
+		look != null and look.font_color.is_equal_approx(Color("#fcfeff")))
+	_check("with a shadow 2 down, 6 wide, in #000000cc (got %s, %s, %s)"
+		% [look.shadow_offset if look else null, look.shadow_size if look else null, look.shadow_color if look else null],
+		look != null and look.shadow_offset == Vector2(0, 2) and look.shadow_size == 6 and look.shadow_color.is_equal_approx(Color("#000000cc")))
+	var row := _inner(_part(ui, "Option1"), "Label") as Label
+	var row_look := row.label_settings if row else null
+	_check("the rows' text is #fcfdfe with no shadow (got %s)" % [row_look.font_color if row_look else null],
+		row_look != null and row_look.font_color.is_equal_approx(Color("#fcfdfe")) and row_look.shadow_color.a == 0.0)
 	await _free_stubbed(pair)
 
 
