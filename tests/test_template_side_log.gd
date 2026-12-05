@@ -10,7 +10,8 @@ extends SceneTree
 ## tests/template_test_stub.gd: the entries as section 3 draws them, kept from change to change; story text that looks
 ## like markup, line breaks and a long word (Review Focus 2, E13); the Continue and the Options by the line (section
 ## 0.6); the rows' looks; a log too long for the panel, kept at its end with its bar taking its width (E15) while the
-## wheel scrolls it and leaves the highlight alone. Last, the panel on a 4:3 stage.
+## wheel scrolls it and leaves the highlight alone; a row the keys highlight out of view, scrolled into it whole and
+## no further on a 1080p and a 720p stage. Last, the panel on a 4:3 stage.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_side_log.gd
@@ -87,6 +88,8 @@ func _initialize() -> void:
 		await _test_continue_and_options()
 		await _test_row_looks()
 		await _test_scrolling()
+		await _test_highlight_in_view(Vector2i(1920, 1080))
+		await _test_highlight_in_view(Vector2i(1280, 720))
 		await _test_four_by_three()
 		root.remove_child(viewport)
 		viewport.free()
@@ -271,6 +274,11 @@ func _all_near(values: Array, want: Array) -> bool:
 func _near(rect: Rect2, want: Rect2, tolerance: float) -> bool:
 	return absf(rect.position.x - want.position.x) <= tolerance and absf(rect.position.y - want.position.y) <= tolerance \
 		and absf(rect.size.x - want.size.x) <= tolerance and absf(rect.size.y - want.size.y) <= tolerance
+
+
+## Whether [param control] shows whole inside [param view], a rect on screen.
+func _whole(control: Control, view: Rect2) -> bool:
+	return control != null and view.grow(0.01).encloses(control.get_global_rect())
 
 
 func _format(rect: Rect2) -> String:
@@ -703,8 +711,7 @@ func _test_row_looks() -> void:
 ## edge, which takes its width from the log while shown. After each change the Scroll jumps to its end, so the newest
 ## entry and the Continue or the options after it show inside the panel. Over the log the wheel scrolls it and leaves
 ## the highlight alone (E8 reads the wheel only once the Scroll has not taken it); the scroll it gave stays until the
-## next change, and at the log's end the wheel goes on to the highlight. A row the keys highlight out of view scrolls
-## into it. A log that fits again hides the bar.
+## next change, and at the log's end the wheel goes on to the highlight. A log that fits again hides the bar.
 func _test_scrolling() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
@@ -770,11 +777,6 @@ func _test_scrolling() -> void:
 
 	bar.value = 0.0
 	await process_frame
-	_key(KEY_DOWN)
-	await process_frame
-	_check("a row the keys highlight out of view scrolls into it (got %s)" % _format(third.get_global_rect()),
-		ui._highlight == 2 and view.encloses(third.get_global_rect()))
-
 	logged.append(_reply(32, "North."))
 	stub.set_log(logged)
 	await _settle(ui)
@@ -786,6 +788,95 @@ func _test_scrolling() -> void:
 	_check("a log that fits again hides the bar and gives the log back its 576 (got %s)" % _format(_part(ui, "Log").get_global_rect()),
 		not bar.visible and absf(_part(ui, "Log").size.x - 576.0) <= 0.01 and bar.value == 0.0)
 	await _free_stubbed(pair)
+
+
+## A row the highlight moves to scrolls into view whole and no further, on a [param size] stage. Godot 4.3's own
+## follow_focus misses by the Stage's scale, so at 720p it would leave the row cut. Under a log scrolled up, Down and
+## then Up highlight a row below the view; a row already whole in view leaves the scroll where it is. Then three rows
+## taller together than the Scroll, any two of them shorter: at the log's end the first one starts above the view,
+## and Up to it scrolls back.
+func _test_highlight_in_view(size: Vector2i) -> void:
+	viewport.size = size
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	var at := "%dx%d" % [size.x, size.y]
+	# One du on screen: the Stage is 1080 du tall.
+	var unit := size.y / 1080.0
+	_move(EMPTY)
+	var logged := []
+	for i in 30:
+		logged.append(_line(i + 1, "Line %d of the talk." % (i + 1), "Mara"))
+	stub.set_log(logged)
+	stub.show_line(Stub.line("Line 30 of the talk.", ["North.", "South.", "East."], "Mara"))
+	await _settle(ui)
+	var scroll := _part(ui, "Scroll") as ScrollContainer
+	var rows := [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
+	if scroll == null or rows.has(null):
+		_check("%s: a long log and three options in a Scroll" % at, false)
+		await _free_stubbed(pair)
+		viewport.size = Vector2i(1920, 1080)
+		return
+	var bar := scroll.get_v_scroll_bar()
+	var view := scroll.get_global_rect()
+
+	bar.value = 0.0
+	await process_frame
+	_check("%s: scrolled up, the rows are below the view" % at, not rows.any(func(row: Control) -> bool: return _whole(row, view)))
+	_key(KEY_DOWN)
+	await process_frame
+	var box: Rect2 = rows[0].get_global_rect()
+	_check("%s: Down highlights Option1 and scrolls it up whole, its bottom on the Scroll's (got %s in %s)" % [at, _format(box), _format(view)],
+		ui._highlight == 0 and _whole(rows[0], view) and view.end.y - box.end.y < unit)
+	_key(KEY_DOWN)
+	await process_frame
+	box = rows[1].get_global_rect()
+	_check("%s: Down then brings Option2 up whole and no further (got %s in %s)" % [at, _format(box), _format(view)],
+		ui._highlight == 1 and _whole(rows[1], view) and view.end.y - box.end.y < unit)
+	var kept := bar.value
+	_key(KEY_UP)
+	await process_frame
+	_check("%s: Up to Option1, whole in view already, leaves the scroll where it is (got %s, was %s)" % [at, bar.value, kept],
+		ui._highlight == 0 and bar.value == kept and _whole(rows[0], view))
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	await process_frame
+	bar.value = 0.0
+	await process_frame
+	_key(KEY_UP)
+	await process_frame
+	box = rows[1].get_global_rect()
+	_check("%s: scrolled up again, Up from Option3 highlights Option2 and scrolls it up whole (got %s in %s)" % [at, _format(box), _format(view)],
+		ui._highlight == 1 and _whole(rows[1], view) and view.end.y - box.end.y < unit)
+
+	# About 15 lines a row: three outgrow the Scroll's 1024 du, two fit in it at 27 or 29 du a line.
+	var tall := "The ferry waits below the mill while the river climbs the old stone steps. ".repeat(10)
+	stub.set_log([_line(1, "Choose.", "Mara")])
+	stub.show_line(Stub.line("Choose.", [tall, tall, tall], "Mara"))
+	await _settle(ui)
+	rows = [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
+	var end := bar.value
+	_check("%s: three tall rows outgrow the Scroll, which shows its end, Option1 starting above the view (got %s)" % [at, _format(rows[0].get_global_rect())],
+		absf(end - (bar.max_value - bar.page)) <= 0.01 and rows[0].get_global_rect().position.y < view.position.y
+		and _whole(rows[1], view) and _whole(rows[2], view))
+	_key(KEY_UP)
+	_key(KEY_UP)
+	await process_frame
+	_check("%s: Up highlights Option3, then Option2, both whole in view, and the scroll stays at its end (got %s of %s)" % [at, bar.value, end],
+		ui._highlight == 1 and bar.value == end)
+	_key(KEY_UP)
+	await process_frame
+	box = rows[0].get_global_rect()
+	_check("%s: Up to Option1 scrolls it down whole, its top on the Scroll's (got %s in %s)" % [at, _format(box), _format(view)],
+		ui._highlight == 0 and _whole(rows[0], view) and box.position.y - view.position.y < unit)
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	await process_frame
+	box = rows[2].get_global_rect()
+	_check("%s: Down to Option3, below the view now, scrolls it up whole and no further (got %s in %s)" % [at, _format(box), _format(view)],
+		ui._highlight == 2 and _whole(rows[2], view) and view.end.y - box.end.y < unit)
+	await _free_stubbed(pair)
+	viewport.size = Vector2i(1920, 1080)
 
 
 ## Section 7 item 11: the panel is 640 at any aspect ratio, at the stage's right edge, with Back and Leave in its

@@ -11,8 +11,8 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## upper case in the bold font and [member speaker_color], [member speaker_gap] before the text, then the text and the
 ## line's text blocks, each on a line of its own and keeping their line breaks; a reply's text alone. After each change
 ## the Scroll jumps to its end, so the newest entry and the options or the Continue after it show; the player may
-## scroll back until the next change. The base, storyflow_template_ui.gd, does the keys, the highlight, the clicks,
-## Back, Leave and the fades.
+## scroll back until the next change. A row the highlight moves to scrolls into view, as little as it takes. The
+## base, storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 ## The colour of a speaker's name in the log.
 @export var speaker_color := Color("e2b04a")
@@ -55,10 +55,13 @@ func _option_controls() -> Array:
 	return _rows
 
 
-## The highlighted row wears its hover look, as the pointer would give it. The others wear their own.
+## The highlighted row wears its hover look, as the pointer would give it, and scrolls into view. The others wear
+## their own.
 func _on_highlight_changed(index: int) -> void:
 	for i in _rows.size():
 		_dress(_rows[i], i == index)
+	if index >= 0:
+		_scroll_to(_rows[index])
 
 
 ## Draws the component's log: an entry already on screen is kept and written again only when it changed, an entry the
@@ -122,6 +125,22 @@ func _write(label: RichTextLabel, entry: Dictionary) -> void:
 func _show_end() -> void:
 	var bar := _scroll.get_v_scroll_bar()
 	bar.value = bar.max_value
+
+
+## Scrolls the log as little as it takes to show [param row] whole; a row outside the Scroll needs none. The row's
+## place is read inside the Scroll's content, which neither the scroll nor the Stage's scale moves, so the row shows
+## whole at any scale. Godot 4.3's follow_focus measures it on screen instead and misses by the scale.
+func _scroll_to(row: Control) -> void:
+	if not _scroll.is_ancestor_of(row):
+		return
+	var top := 0.0
+	var item := row
+	while item.get_parent() != _scroll:
+		top += item.position.y
+		item = item.get_parent() as Control
+	var bar := _scroll.get_v_scroll_bar()
+	# The least scroll that shows the row's bottom and the most that shows its top.
+	bar.value = clampf(bar.value, ceilf(top + row.size.y - bar.page), floorf(top))
 
 
 ## Keeps one row per option, each reading its number, then its option's text. A row the last line had is kept.

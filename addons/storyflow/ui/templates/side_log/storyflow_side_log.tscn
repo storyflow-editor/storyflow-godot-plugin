@@ -133,7 +133,6 @@ layout_mode = 2
 size_flags_vertical = 3
 theme = SubResource("Theme_scroll")
 theme_override_styles/panel = SubResource("StyleBoxEmpty_scroll")
-follow_focus = true
 horizontal_scroll_mode = 0
 
 [node name="Padding" type="MarginContainer" parent="Stage/Panel/Column/Scroll"]
