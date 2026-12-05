@@ -802,8 +802,8 @@ func _test_fades() -> void:
 	await _free_stubbed(pair)
 
 
-## The Line cuts by its line count: on a 1280x720 viewport, where the fonts' oversampling changes the lines' height a
-## little, a nine-line text still shows seven lines inside the Line's box. Rects in design units, the Stage's own.
+## The Line cuts by its line count: on a 1280x720 viewport, where the fonts are drawn oversampled, a nine-line text
+## still shows seven lines inside the Line's box. Rects in design units, the Stage's own.
 func _test_seven_lines_at_720() -> void:
 	viewport.size = Vector2i(1280, 720)
 	var pair := _stubbed()

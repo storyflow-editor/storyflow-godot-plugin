@@ -9,7 +9,8 @@ extends Control
 ## the viewport's shape makes it. The base owns its anchors, position, size and scale: it sizes it to
 ## the viewport's size over s and scales it by s, viewport height / [member reference_height], when
 ## ready and whenever the viewport's size changes. Each font in [member sharp_fonts] is then drawn at
-## the size it has on screen.
+## the size it has on screen, while the lines of the Stage's text keep their 1080p heights, so the layout
+## in design units is the same at every scale.
 ##
 ## [b]Back and Leave.[/b] Buttons named Back and Leave, anywhere under the Stage. Back goes back a line
 ## and is hidden, keeping its space, while there is none to go back to. Leave and Escape end the dialogue.
@@ -78,7 +79,8 @@ const BOUND_ROW := &"storyflow_template_option"
 ## The Stage's height in design units: the Stage is scaled by viewport height / this.
 @export var reference_height := 1080.0
 ## Fonts drawn at the size they have on screen. Each gets the Stage's scale times the viewport's final
-## scale as its oversampling whenever that changes; a FontVariation passes it to its base font.
+## scale as its oversampling whenever that changes; a FontVariation passes it to its base font. The
+## Stage's text in them keeps its 1080p line heights.
 @export var sharp_fonts: Array[Font] = []
 
 ## The component this template follows. A template reads it (get_dialogue_log() in
@@ -318,17 +320,82 @@ func _apply_scale() -> void:
 	var oversampling := stage_scale * get_viewport().get_final_transform().get_scale().y
 	if oversampling != _oversampling:
 		_oversampling = oversampling
+		var texts := _text_fonts()
 		for font in sharp_fonts:
-			_oversample(font, oversampling)
+			_oversample(font, oversampling, texts)
 
 
-static func _oversample(font: Font, oversampling: float) -> void:
+## Draws [param font] at [param oversampling] and keeps the lines of each font over it in [param texts] as tall as at
+## 1080p at each of their sizes. Godot measures a font at the whole pixel size it draws it, so at another scale each
+## line would come out a little taller or shorter in design units (Rubik 23 is 28 at 1080p and 30 at 720p) and the
+## layout would move. The 1080p heights come from a copy of the font, so the lines another template keeps in it stay
+## as they are.
+static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> void:
 	var variation := font as FontVariation
 	if variation:
 		if variation.base_font:
-			_oversample(variation.base_font, oversampling)
-	elif font is FontFile:
-		(font as FontFile).oversampling = oversampling
+			_oversample(variation.base_font, oversampling, texts)
+		return
+	var file := font as FontFile
+	if file == null:
+		return
+	file.oversampling = oversampling
+	if oversampling == 1.0 or not texts.has(file):
+		return
+	var at_1080 := file.duplicate() as FontFile
+	at_1080.oversampling = 1.0
+	var server := TextServerManager.get_primary_interface()
+	for used in texts[file]:
+		# Through each font's own entry in the text server: a FontVariation that changes the glyphs, such as a skew,
+		# measures its lines apart from the file's.
+		var rid: RID = (used as Font).get_rids()[0]
+		var reference: RID = _over(used, file, at_1080).get_rids()[0]
+		for size in texts[file][used]:
+			server.font_set_ascent(rid, size, server.font_get_ascent(reference, size))
+			server.font_set_descent(rid, size, server.font_get_descent(reference, size))
+
+
+## [param font] with [param copy] in place of [param file] under it.
+static func _over(font: Font, file: FontFile, copy: FontFile) -> Font:
+	if font == file:
+		return copy
+	var variation := font.duplicate() as FontVariation
+	variation.base_font = _over(variation.base_font, file, copy)
+	return variation
+
+
+## The fonts the Stage's text is drawn in, with the sizes each is drawn at, by the FontFile under each: the font and size
+## of every Label, Button and RichTextLabel, hidden ones included, since a template copies its rows and entries from
+## hidden ones. {FontFile: {Font: {size: true}}}.
+func _text_fonts() -> Dictionary:
+	var texts := {}
+	var nodes: Array[Node] = [_stage]
+	while not nodes.is_empty():
+		var node: Node = nodes.pop_back()
+		nodes.append_array(node.get_children())
+		var label := node as Label
+		if label and label.label_settings:
+			var settings := label.label_settings
+			_add_text(texts, settings.font if settings.font else label.get_theme_font(&"font"), settings.font_size)
+		elif node is RichTextLabel:
+			for kind in ["normal", "bold", "italics", "bold_italics", "mono"]:
+				_add_text(texts, node.get_theme_font(kind + "_font"), node.get_theme_font_size(kind + "_font_size"))
+		elif node is Label or node is Button:
+			_add_text(texts, node.get_theme_font(&"font"), node.get_theme_font_size(&"font_size"))
+	return texts
+
+
+static func _add_text(texts: Dictionary, font: Font, size: int) -> void:
+	var file: Font = font
+	while file is FontVariation:
+		file = (file as FontVariation).base_font
+	if not (file is FontFile):
+		return
+	if not texts.has(file):
+		texts[file] = {}
+	if not texts[file].has(font):
+		texts[file][font] = {}
+	texts[file][font][size] = true
 
 
 ## Lets every Control under the Stage that is not a button, an option row or a scroll container pass

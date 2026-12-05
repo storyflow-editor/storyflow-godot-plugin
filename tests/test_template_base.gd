@@ -3,7 +3,8 @@ extends SceneTree
 ## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
 ## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
 ## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
-## shapes, Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
+## shapes, the line heights of text in the templates' fonts at each scale (on templates of text alone), Back and
+## Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
 ## while the options fade in, keys pressed or the wheel turned with Ctrl, Alt or Meta held, keys read by their
 ## label or their place and a second initialize. Then Leave, Back or a restart in the middle of a fade.
 ## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio
@@ -134,6 +135,92 @@ class MinimalTemplate extends "res://addons/storyflow/ui/templates/shared/storyf
 		log_redraws += 1
 
 
+## Text alone on a Stage, in the templates' fonts and sizes: Subtitles' and the wheel's Line (Rubik Regular 23), the
+## Side Log's and the Visual Novel's rows (Regular with spacing_top -1, 23, hidden as a template's OptionTemplate is),
+## the Visual Novel's Line (Regular with spacing_top and spacing_bottom -1, 29, two lines) and its plate (Rubik Bold
+## with spacing_top -1, 27), a Side Log entry (a RichTextLabel of two lines, a bold name first), a Side Log reply
+## (Regular slanted by a skew, with spacing_top -1, 23) and Subtitles' footer text (a Button, Regular 16).
+class TextTemplate extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd":
+	const FONTS := "res://addons/storyflow/ui/templates/shared/fonts/"
+	## The texts, in the order [method heights] measures them.
+	var texts: Array[Control] = []
+
+	func _init() -> void:
+		var regular := load(FONTS + "Rubik-Regular.ttf") as FontFile
+		var bold := load(FONTS + "Rubik-Bold.ttf") as FontFile
+		theme = load("res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres")
+		set_anchors_preset(PRESET_FULL_RECT)
+		sharp_fonts.append(regular)
+		sharp_fonts.append(bold)
+		var stage := Control.new()
+		stage.name = "Stage"
+		add_child(stage)
+		var row_font := _spaced(regular, -1, 0)
+		var name_font := _spaced(bold, -1, 0)
+		_label(stage, "Mara: So, what now?", regular, 23)
+		_label(stage, "1. Tell me what happened.", row_font, 23).visible = false
+		_label(stage, "The rain had not stopped\nsince morning.", _spaced(regular, -1, -1), 29)
+		_label(stage, "Mara", name_font, 27)
+		var entry := RichTextLabel.new()
+		entry.fit_content = true
+		entry.autowrap_mode = TextServer.AUTOWRAP_OFF
+		entry.custom_minimum_size = Vector2(576, 0)
+		entry.add_theme_font_override("normal_font", row_font)
+		entry.add_theme_font_override("bold_font", name_font)
+		entry.add_theme_font_size_override("normal_font_size", 23)
+		entry.add_theme_font_size_override("bold_font_size", 23)
+		entry.add_theme_constant_override("line_separation", 0)
+		entry.push_bold()
+		entry.add_text("MARA")
+		entry.pop()
+		entry.add_text(" You came back.\nI was starting to think you wouldn't.")
+		_place(stage, entry)
+		var reply := RichTextLabel.new()
+		reply.fit_content = true
+		reply.autowrap_mode = TextServer.AUTOWRAP_OFF
+		reply.custom_minimum_size = Vector2(576, 0)
+		var slanted := _spaced(regular, -1, 0)
+		slanted.variation_transform = Transform2D(Vector2(1, 0.25), Vector2(0, 1), Vector2.ZERO)
+		reply.add_theme_font_override("normal_font", slanted)
+		reply.add_theme_font_size_override("normal_font_size", 23)
+		reply.add_theme_constant_override("line_separation", 0)
+		reply.add_text("Tell me what happened.")
+		_place(stage, reply)
+		var button := Button.new()
+		button.text = "Show replies"
+		button.theme_type_variation = &"TemplateIconButton"
+		button.add_theme_font_size_override("font_size", 16)
+		_place(stage, button)
+
+	## Each text's height in design units: the least a Label or the Button takes, a RichTextLabel's content.
+	func heights() -> Array:
+		return texts.map(func(text: Control) -> float:
+			return float((text as RichTextLabel).get_content_height()) if text is RichTextLabel else text.get_minimum_size().y)
+
+	func _label(stage: Control, text: String, font: Font, font_size: int) -> Label:
+		var label := Label.new()
+		label.text = text
+		label.label_settings = LabelSettings.new()
+		label.label_settings.font = font
+		label.label_settings.font_size = font_size
+		label.label_settings.line_spacing = 0.0
+		_place(stage, label)
+		return label
+
+	## Puts [param text] on the Stage below the texts before it.
+	func _place(stage: Control, text: Control) -> void:
+		text.position = Vector2(24, 24 + 100 * texts.size())
+		stage.add_child(text)
+		texts.append(text)
+
+	static func _spaced(font: FontFile, top: int, bottom: int) -> FontVariation:
+		var variation := FontVariation.new()
+		variation.base_font = font
+		variation.spacing_top = top
+		variation.spacing_bottom = bottom
+		return variation
+
+
 func _initialize() -> void:
 	await process_frame
 	manager = Manager.new()
@@ -150,6 +237,7 @@ func _initialize() -> void:
 	template_scene = _template_scene()
 	_test_theme_and_assets()
 	await _test_scale()
+	await _test_line_heights()
 	await _test_back_and_leave()
 	await _test_keys()
 	await _test_pointer_and_wheel()
@@ -345,6 +433,57 @@ func _test_scale() -> void:
 		_check(at + " Leave stays inside the viewport", _inside(ui.get_node("Stage/Leave").get_global_rect()))
 	viewport.size = Vector2i(1920, 1080)
 	await _dispose(component)
+
+
+## Godot measures a font at the whole pixel size it draws it, so a sharp font (E18) would take another height in
+## design units at each scale: Rubik Regular 23 is 28 tall at 1080p and 30 at 720p. Each text keeps its 1080p height
+## at every scale, as in Play, where the Stage is laid out once and scaled; the fonts are still drawn at the size they
+## have on screen. A second template in the same fonts, with text in fewer sizes, leaves the first one's heights alone.
+func _test_line_heights() -> void:
+	var text := TextTemplate.new()
+	viewport.add_child(text)
+	# No component shows the template, so the base hides it.
+	text.visible = true
+	var fonts: Array = text.sharp_fonts
+	await process_frame
+	await process_frame
+	var at_1080: Array = text.heights()
+	_check("at 1080 the texts are 28, 27, 68, 32, 54, 27 and 19 tall (got %s)" % [at_1080], at_1080 == [28.0, 27.0, 68.0, 32.0, 54.0, 27.0, 19.0])
+	for shape in [[Vector2i(1280, 720), 2.0 / 3.0], [Vector2i(2560, 1440), 4.0 / 3.0], [Vector2i(1024, 768), 768.0 / 1080.0]]:
+		viewport.size = shape[0]
+		await process_frame
+		await process_frame
+		var at := "at %dx%d" % [shape[0].x, shape[0].y]
+		_check(at + " every text is as tall as at 1080 (got %s)" % [text.heights()], text.heights() == at_1080)
+		_check(at + " the fonts are drawn at the size they have on screen", fonts.all(func(font: FontFile) -> bool: return absf(font.oversampling - shape[1]) < 0.0001))
+	# Another template in the same fonts comes in at 720p with text in one size only.
+	viewport.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	var other := TextTemplate.new()
+	for gone in other.texts.slice(1):
+		gone.free()
+	other.texts.resize(1)
+	viewport.add_child(other)
+	other.visible = true
+	await process_frame
+	await process_frame
+	_check("at 1280x720 another template's text is as tall as at 1080 (got %s)" % [other.heights()], other.heights() == at_1080.slice(0, 1))
+	# Every text in the fonts is measured again.
+	for font in fonts:
+		font.emit_changed()
+	await process_frame
+	_check("and the first template's texts stay as tall (got %s)" % [text.heights()], text.heights() == at_1080)
+	viewport.remove_child(other)
+	other.free()
+	viewport.size = Vector2i(1920, 1080)
+	await process_frame
+	await process_frame
+	_check("back at 1080 every text is as tall as before (got %s)" % [text.heights()], text.heights() == at_1080)
+	_check("and the fonts are drawn at their size", fonts.all(func(font: FontFile) -> bool: return is_equal_approx(font.oversampling, 1.0)))
+	viewport.remove_child(text)
+	text.free()
+	await process_frame
 
 
 func _test_back_and_leave() -> void:
