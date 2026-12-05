@@ -1,12 +1,14 @@
 extends SceneTree
 ## The Subtitles dialogue template (addons/storyflow/ui/templates/subtitles/storyflow_subtitles.tscn) against
 ## StoryFlow Editor's build sheet for it (docs/ui-parity/build-sheet-subtitles-side-log.md in the editor's
-## repository). A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a
-## 1920x1080 SubViewport, walked as the parity contract walks it with the template's own buttons: ShowReplies
-## twice, the first option twice, then Back. At each state every part shown sits where the sheet's section 5
-## measured it, with the engine footer of ruling E7, and every other part is absent. Then, with
+## repository). The scene's Stage is the 1920x1080 frame before the base sizes it, so the Godot editor shows the
+## template as it plays at 1080p. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity)
+## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own buttons:
+## ShowReplies twice, the first option twice, then Back. At each state every part shown sits where the sheet's
+## section 5 measured it, with the engine footer of ruling E7, and every other part is absent. Then, with
 ## tests/template_test_stub.gd: ShowReplies on lines that can't go on (R37, E11), story text that looks like
-## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row and the rows' looks.
+## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row, the rows' looks and a
+## portrait stage, where the Line keeps the sheet's side margins.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_subtitles.gd
@@ -61,6 +63,7 @@ func _initialize() -> void:
 	scene = load(SCENE) as PackedScene
 	_check("the Subtitles scene loads", scene != null)
 	if scene:
+		_test_stage_design_rect()
 		manager = Manager.new()
 		manager.name = "StoryFlowRuntime"
 		root.add_child(manager)
@@ -74,6 +77,7 @@ func _initialize() -> void:
 		await _test_line_text()
 		await _test_empty_line_and_wrapped_row()
 		await _test_row_looks()
+		await _test_narrow_stage()
 		root.remove_child(viewport)
 		viewport.free()
 		await process_frame
@@ -253,6 +257,17 @@ func _fill(row: Control) -> Color:
 		return Color.TRANSPARENT
 	var box := button.get_theme_stylebox(["normal", "pressed", "hover", "disabled", "hover_pressed"][button.get_draw_mode()]) as StyleBoxFlat
 	return box.bg_color if box else Color.TRANSPARENT
+
+
+## The Stage as the scene holds it, instantiated and in no tree, so before the base sizes it: the 1080p frame at
+## the origin, which is what the Godot editor shows.
+func _test_stage_design_rect() -> void:
+	var ui := scene.instantiate()
+	var stage := ui.get_node_or_null(^"Stage") as Control
+	var rect := Rect2(stage.position, stage.size) if stage else Rect2()
+	_check("the scene's Stage is 1920x1080 at (0, 0) before the base sizes it (got %s)" % _format(rect),
+		stage != null and rect == Rect2(0, 0, 1920, 1080))
+	ui.free()
 
 
 ## The parity contract's walk with the parts at each state, each step taken through the template's own buttons.
@@ -454,3 +469,29 @@ func _test_row_looks() -> void:
 	rows = [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
 	_check("a new line's rows draw the normal fill", rows.all(func(row): return _fill(row).is_equal_approx(ROW_FILL)))
 	await _free_stubbed(pair)
+
+
+## A stage narrower than 948, the Line's 900 and 24 on each side (section 3): in a 1080x1920 viewport the stage is
+## 607.5 wide, the Line narrows to keep 24 on each side and the replies keep their 560, centred. Rects in design
+## units, the Stage's own.
+func _test_narrow_stage() -> void:
+	viewport.size = Vector2i(1080, 1920)
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	stub.show_line(Stub.line("You came back. I was starting to think you wouldn't.", ["Tell me what happened.", "Nothing."], "Mara"))
+	await _settle(ui)
+	var stage := ui.get_node(^"Stage") as Control
+	var to_stage := stage.get_global_transform().affine_inverse()
+	var line := to_stage * _part(ui, "Line").get_global_rect()
+	var text := _inner(_part(ui, "Line"), "Label") as Label
+	var options := to_stage * _part(ui, "Options").get_global_rect()
+	_check("a 1080x1920 viewport makes the stage 607.5 wide (got %s)" % snappedf(stage.size.x, 0.01), absf(stage.size.x - 607.5) <= 0.01)
+	_check("the Line keeps 24 on each side of the narrow stage (got %s)" % _format(line),
+		absf(line.position.x - 24.0) <= 0.01 and absf(stage.size.x - line.end.x - 24.0) <= 0.01)
+	_check("its text wraps to the narrower width, every line shown (got %d lines)" % text.get_line_count(),
+		text.get_line_count() > 1 and text.get_visible_line_count() == text.get_line_count())
+	_check("the replies keep their 560, centred on the stage (got %s)" % _format(options),
+		absf(options.size.x - 560.0) <= 0.01 and absf(options.get_center().x - stage.size.x / 2.0) <= 0.01)
+	await _free_stubbed(pair)
+	viewport.size = Vector2i(1920, 1080)

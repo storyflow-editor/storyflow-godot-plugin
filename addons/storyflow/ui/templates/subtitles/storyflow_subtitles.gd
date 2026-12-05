@@ -5,7 +5,10 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ##
 ## The look lives in storyflow_subtitles.tscn and this script holds behaviour only. The option rows are copies
 ## of the scene's hidden OptionTemplate, named Option1, Option2 and so on, so restyling a row means editing that
-## row. The base, storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
+## row. The Line is as wide as the scene draws it, centred in the Column, whose offsets are the margins the Line
+## keeps from the stage's edges: on a stage too narrow for the Line and its margins it narrows to the Column. The
+## replies hang above the Line at their own width, however tall its text makes it. The base,
+## storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 ## What ShowReplies reads on a line it goes on from.
 @export var skip_line_text := "Skip line"
@@ -14,8 +17,13 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 var _white_space := RegEx.create_from_string("[ \\t\\n\\r\\f]+")
 ## The option rows on screen, Option1 first.
 var _rows: Array = []
+## The Line's width as the scene draws it: the widest it gets.
+var _line_width := 0.0
 
+@onready var _column: Control = %Column
+@onready var _line: Control = %Line
 @onready var _line_text: Label = %LineText
+@onready var _replies: Control = %Replies
 @onready var _options: Container = %Options
 @onready var _option_template: Button = %Options.get_node(^"OptionTemplate")
 @onready var _show_replies: Button = %ShowReplies
@@ -23,6 +31,11 @@ var _rows: Array = []
 
 func _ready() -> void:
 	_show_replies.pressed.connect(advance)
+	_line_width = _line.offset_right - _line.offset_left
+	_column.resized.connect(_fit_line)
+	_line.resized.connect(_hang_replies)
+	_fit_line()
+	_hang_replies()
 
 
 func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
@@ -76,6 +89,19 @@ func _show_options(options: Array) -> void:
 		_rows.append(row)
 	for i in options.size():
 		(_rows[i].get_node(^"Text") as Label).text = _collapse(options[i].text)
+
+
+## Makes the Line as wide as the scene draws it or as the Column, whichever is less, centred in the Column.
+func _fit_line() -> void:
+	var width := minf(_line_width, _column.size.x)
+	_line.offset_left = -width / 2.0
+	_line.offset_right = width / 2.0
+
+
+## Hangs the replies from the Line's top, wherever its height puts it.
+func _hang_replies() -> void:
+	_replies.offset_top = -_line.size.y
+	_replies.offset_bottom = -_line.size.y
 
 
 ## Makes [param row] as tall as its wrapped text needs, never shorter than the OptionTemplate.
