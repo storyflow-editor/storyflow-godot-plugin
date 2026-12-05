@@ -797,9 +797,10 @@ func _test_modified_keys() -> void:
 	await _dispose(component)
 
 
-## Ruling K5, refined: a key labelled as a key the dialogue uses goes by its label, so the keypad's 2 and 8 with
-## NumLock off (labelled Down and Up) move the highlight. Any other key is read as a digit by its place, on the top
-## row and the keypad, so a layout whose top row gives & and other symbols unshifted (AZERTY) chooses too.
+## Ruling K5: a key labelled as a key the dialogue uses goes by its label, and so does every key of the keypad. Its
+## digits choose only with NumLock on; with NumLock off its 2 and 8 (labelled Down and Up) move the highlight and its
+## other keys (labelled Left, Home and so on) are the game's. Any other key is read as a digit by its place on the
+## top row, so a layout whose top row gives & and other symbols unshifted (AZERTY) chooses too.
 func _test_digits_by_position() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -818,8 +819,17 @@ func _test_digits_by_position() -> void:
 	_check("keypad 2 with NumLock off, labelled Down, moves the highlight and chooses nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 1))
 	_key(KEY_UP, true, true, KEY_KP_8)
 	_check("keypad 8 with NumLock off, labelled Up, moves the highlight up", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
-	_key(KEY_KP_2, true, true, KEY_KP_2)
-	_check("keypad 2 with NumLock on chooses the second option", _node(component) == LAST and _last_reply(component) == six[1])
+	_key(KEY_LEFT, true, false, KEY_KP_4)
+	_check("keypad 4 with NumLock off, labelled Left, is left to the game", not viewport.is_input_handled())
+	_key(KEY_LEFT, false, true, KEY_KP_4)
+	_check("and neither chooses nor moves the highlight", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	_key(KEY_KP_4, true, true, KEY_KP_4)
+	_check("keypad 4 with NumLock on chooses the fourth option", _node(component) == LAST and _last_reply(component) == six[3])
+	await _settle(ui)
+	component.go_back()
+	await _settle(ui)
+	_key(KEY_APOSTROPHE, true, true, KEY_4)
+	_check("the top row's 4, labelled ' as on AZERTY, chooses the fourth option", _node(component) == LAST and _last_reply(component) == six[3])
 	await _dispose(component)
 
 

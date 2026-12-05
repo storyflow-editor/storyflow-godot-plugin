@@ -25,11 +25,12 @@ extends Control
 ## dialogue runs, keys are read in _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
 ## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
-## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, so the keypad's 8 and 2
-## move the highlight with NumLock off; any other key is read as a digit by its place on the top row or
-## the keypad, so the digits work on any layout. A key pressed or the wheel turned with Ctrl, Alt or Meta
-## held is left to the game, unhandled; Shift changes nothing. The wheel moves the highlight in
-## _unhandled_input, so a scroll container takes it first. A template that overrides _input or
+## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, and so does every key of
+## the keypad: its digits choose only while NumLock is on, and with NumLock off its 8, 2 and Enter act as
+## Up, Down and Enter while its other keys are left to the game. Any other key is read as a digit by its
+## place on the top row, so the digits work on any layout. A key pressed or the wheel turned with Ctrl,
+## Alt or Meta held is left to the game, unhandled; Shift changes nothing. The wheel moves the highlight
+## in _unhandled_input, so a scroll container takes it first. A template that overrides _input or
 ## _unhandled_input calls super.
 ##
 ## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
@@ -732,9 +733,7 @@ func _input(event: InputEvent) -> void:
 		return
 	var code := key.keycode
 	# A key labelled as a dialogue key goes by its label: the keypad's 2 and 8 with NumLock off are Down and Up.
-	# Any other key is a digit by its place, so the digits work on any layout. An event made in code may carry
-	# only a label.
-	var digit := 0 if code in DIALOGUE_KEYS else _digit(key.physical_keycode if key.physical_keycode != KEY_NONE else code)
+	var digit := 0 if code in DIALOGUE_KEYS else _digit(code, key.physical_keycode)
 	if digit == 0 and code not in DIALOGUE_KEYS:
 		return
 	get_viewport().set_input_as_handled()
@@ -778,13 +777,21 @@ func _on_stage_gui_input(event: InputEvent) -> void:
 		advance()
 
 
-## 1 to 9 for a digit key on the top row or the keypad, else 0.
-static func _digit(code: Key) -> int:
-	if code >= KEY_1 and code <= KEY_9:
-		return code - KEY_0
-	if code >= KEY_KP_1 and code <= KEY_KP_9:
-		return code - KEY_KP_0
-	return 0
+## The digit 1 to 9 the key labelled [param code] at [param place] chooses, else 0. A key of the keypad goes by its
+## label, so its digits choose only while NumLock is on: with NumLock off they are labelled Left, Home and the like,
+## which are the game's. Any other key goes by its place on the top row, so the digits work on any layout. An event
+## made in code may carry only a label, with KEY_NONE for its place.
+static func _digit(code: Key, place: Key) -> int:
+	if place == KEY_NONE:
+		place = code
+	if _on_keypad(place) or _on_keypad(code):
+		return code - KEY_KP_0 if code >= KEY_KP_1 and code <= KEY_KP_9 else 0
+	return place - KEY_0 if place >= KEY_1 and place <= KEY_9 else 0
+
+
+## Whether [param code] is a key of the keypad: its digits, its point, its four operators and its Enter.
+static func _on_keypad(code: Key) -> bool:
+	return code == KEY_KP_ENTER or (code >= KEY_KP_MULTIPLY and code <= KEY_KP_9)
 
 
 # =============================================================================
