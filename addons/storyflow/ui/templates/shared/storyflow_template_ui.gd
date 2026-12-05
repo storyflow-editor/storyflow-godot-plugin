@@ -16,7 +16,11 @@ extends Control
 ##
 ## [b]The highlight.[/b] No option is highlighted until the player hovers one or uses the keys or the
 ## mouse wheel. The highlight is keyboard focus on the option's row. Hover moves it, and a highlight hover
-## gave goes when the pointer leaves. While a dialogue runs, keys are read in _input and marked handled:
+## gave goes when the pointer leaves. A row a new line shows under a still pointer, such as a row a template
+## keeps from line to line, is not hovered until the pointer moves: its first motion over the row highlights
+## it, as entering does. Godot can count such a row as hovered with no highlight, so a template shows the
+## highlight from [method _on_highlight_changed] alone, never from a row's own hover or press look. While a
+## dialogue runs, keys are read in _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
 ## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
 ## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, so the keypad's 8 and 2
@@ -87,6 +91,8 @@ var _highlight := -1
 var _highlight_source := "keys"
 ## True while _show_state runs, when rows leaving and arriving under the pointer are not the player's doing.
 var _showing := false
+## The row the pointer entered or first moved over since the line on screen showed, by instance id, 0 for none.
+var _pointer_row := 0
 ## The left button went down on the Stage itself. A button's release can reach the Stage too, when the
 ## button stops taking the mouse in its own handler (Back hides on the first line), so only a click
 ## that began on the Stage goes on.
@@ -132,7 +138,8 @@ func _option_controls() -> Array:
 
 
 ## The highlight moved to the option at [param index], -1 for none. Called again after an update redraws
-## the line, for a template that rebuilt its rows.
+## the line, for a template that rebuilt its rows. The only source of an option's lit look: a row's own
+## hover state can outlast the highlight.
 func _on_highlight_changed(_index: int) -> void:
 	pass
 
@@ -420,6 +427,8 @@ func _present(state: StoryFlowDialogueState, how: String) -> void:
 	var fresh := how != "update"
 	if fresh:
 		highlight(-1, "keys")
+		# A row under the still pointer now stands for another option: it waits for the pointer's first motion.
+		_pointer_row = 0
 	_showing = true
 	_show_state(state, how)
 	_showing = false
@@ -478,6 +487,7 @@ func _bind_options() -> void:
 			control.focus_mode = FOCUS_ALL
 		control.mouse_entered.connect(_on_option_hovered.bind(control))
 		control.mouse_exited.connect(_on_option_left.bind(control))
+		control.gui_input.connect(_on_option_input.bind(control))
 		control.focus_entered.connect(_on_option_focused.bind(control))
 		if control is BaseButton:
 			(control as BaseButton).pressed.connect(_on_option_pressed.bind(control))
@@ -494,13 +504,23 @@ func _option_index(row: Control) -> int:
 func _on_option_hovered(row: Control) -> void:
 	var index := _option_index(row)
 	if index >= 0:
+		_pointer_row = row.get_instance_id()
 		highlight(index, "hover")
 
 
 func _on_option_left(row: Control) -> void:
+	if row.get_instance_id() == _pointer_row:
+		_pointer_row = 0
 	var index := _option_index(row)
 	if index >= 0 and index == _highlight and _highlight_source == "hover":
 		highlight(-1, "hover")
+
+
+## The pointer's first motion over a row it has not entered since the line showed, one a new line put under the still
+## pointer, highlights it as entering does. Later motions over it leave the highlight alone, as hover does.
+func _on_option_input(event: InputEvent, row: Control) -> void:
+	if event is InputEventMouseMotion and row.get_instance_id() != _pointer_row:
+		_on_option_hovered(row)
 
 
 ## A row took the focus: Tab, a press or the game. While the options fade in, the focus goes back to the

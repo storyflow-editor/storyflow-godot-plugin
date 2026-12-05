@@ -144,6 +144,9 @@ func _initialize() -> void:
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(1920, 1080)
 	root.add_child(viewport)
+	# A game's window hears from the system that the pointer is over it. A SubViewport outside a container never
+	# does, and until it does Godot hands a Control under the pointer none of its motions.
+	viewport.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 	template_scene = _template_scene()
 	_test_theme_and_assets()
 	await _test_scale()
@@ -159,6 +162,7 @@ func _initialize() -> void:
 	await _test_leave_back_and_restart_mid_fade()
 	await _test_with_stub()
 	await _test_press_on_a_kept_row_mid_fade()
+	await _test_first_motion_over_a_kept_row()
 	root.remove_child(viewport)
 	viewport.free()
 	await process_frame
@@ -733,6 +737,39 @@ func _test_press_on_a_kept_row_mid_fade() -> void:
 	await _settle(ui)
 	_button(_center(ui.rows[1]), MOUSE_BUTTON_LEFT)
 	_check("once the options have faded in a press chooses", stub.calls == [["choose", "option-2"]])
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()
+
+
+## A row a template keeps from line to line stays under the still pointer as the next line shows, so Godot sends it no
+## mouse_entered. The new line has no highlight and Enter chooses nothing until the pointer moves. Its first motion
+## over the row highlights it, as entering does; a later motion over the same row leaves a highlight the keys moved.
+func _test_first_motion_over_a_kept_row() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := template_scene.instantiate()
+	ui.keep_rows = true
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_move(_center(ui.rows[1]))
+	_check("hover highlights the row under the pointer", _highlight_is(ui, 1))
+	stub.show_line(Stub.line("Pick again.", ["D.", "E.", "F."]))
+	await _settle(ui)
+	_check("the next line keeps the row under the still pointer and has no highlight", ui.rows[1].text == "E." and _highlight_is(ui, -1))
+	_key(KEY_ENTER)
+	_check("so Enter chooses nothing", stub.calls.is_empty())
+	_move(_center(ui.rows[1]) + Vector2(3, 1))
+	_check("the pointer's first motion over the kept row highlights it, as entering does", _highlight_is(ui, 1))
+	_key(KEY_DOWN)
+	_move(_center(ui.rows[1]) + Vector2(6, 2))
+	_check("a later motion over it leaves the highlight the keys moved", _highlight_is(ui, 2))
+	_key(KEY_ENTER)
+	_check("and Enter chooses the highlighted option", stub.calls == [["choose", "option-3"]])
 	viewport.remove_child(ui)
 	ui.free()
 	viewport.remove_child(stub)
