@@ -11,8 +11,9 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## upper case in the bold font and [member speaker_color], [member speaker_gap] before the text, then the text and the
 ## line's text blocks, each on a line of its own and keeping their line breaks; a reply's text alone. After each change
 ## the Scroll jumps to its end, so the newest entry and the options or the Continue after it show; the player may
-## scroll back until the next change. A row the highlight moves to scrolls into view, as little as it takes. The
-## base, storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
+## scroll back until the next change. A row the highlight moves to scrolls into view, as little as it takes. While the
+## log can scroll, the wheel over it only scrolls it and never moves the highlight. The base,
+## storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 ## The colour of a speaker's name in the log.
 @export var speaker_color := Color("e2b04a")
@@ -41,6 +42,7 @@ func _ready() -> void:
 	_gap = ImageTexture.create_from_image(Image.create_empty(1, 1, false, Image.FORMAT_RGBA8))
 	# What changed is laid out at the end of the frame, which changes the Scroll's range: the log then shows its end.
 	_scroll.get_v_scroll_bar().changed.connect(_show_end)
+	_scroll.gui_input.connect(_on_scroll_gui_input)
 
 
 func _show_state(state: StoryFlowDialogueState, _how: String) -> void:
@@ -141,6 +143,21 @@ func _scroll_to(row: Control) -> void:
 	var bar := _scroll.get_v_scroll_bar()
 	# The least scroll that shows the row's bottom and the most that shows its top.
 	bar.value = clampf(bar.value, ceilf(top + row.size.y - bar.page), floorf(top))
+
+
+## While the log can scroll, its bar shown, the wheel over it, rows included, only scrolls it. The Scroll's own
+## handling runs after this: it scrolls the log and takes the turn, but a turn at either end it passes on, to the
+## highlight (E8). Here the Scroll takes that turn and does nothing. Without a bar the wheel goes on to the highlight,
+## and with Ctrl, Alt or Meta held it is left to the game, as the base leaves it.
+func _on_scroll_gui_input(event: InputEvent) -> void:
+	var wheel := event as InputEventMouseButton
+	var bar := _scroll.get_v_scroll_bar()
+	if wheel == null or not wheel.pressed or not bar.visible or wheel.ctrl_pressed or wheel.alt_pressed or wheel.meta_pressed:
+		return
+	var up_at_top := wheel.button_index == MOUSE_BUTTON_WHEEL_UP and bar.value <= bar.min_value
+	var down_at_end := wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN and bar.value >= bar.max_value - bar.page
+	if up_at_top or down_at_end:
+		_scroll.accept_event()
 
 
 ## Keeps one row per option, each reading its number, then its option's text. A row the last line had is kept.

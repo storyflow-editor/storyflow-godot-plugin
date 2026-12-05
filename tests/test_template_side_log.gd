@@ -9,9 +9,10 @@ extends SceneTree
 ## other part is absent and the log's entries read what the component's log holds. Then, with
 ## tests/template_test_stub.gd: the entries as section 3 draws them, kept from change to change; story text that looks
 ## like markup, line breaks and a long word (Review Focus 2, E13); the Continue and the Options by the line (section
-## 0.6); the rows' looks; a log too long for the panel, kept at its end with its bar taking its width (E15) while the
-## wheel scrolls it and leaves the highlight alone; a row the keys highlight out of view, scrolled into it whole and
-## no further on a 1080p and a 720p stage. Last, the panel on a 4:3 stage.
+## 0.6); the rows' looks; a log too long for the panel, kept at its end with its bar taking its width (E15); a row the
+## keys highlight out of view, scrolled into it whole and no further on a 1080p and a 720p stage; the wheel, which only
+## scrolls a log that can scroll, rows included, and moves the highlight over a log that can't and outside the panel.
+## Last, the panel on a 4:3 stage.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_side_log.gd
@@ -90,6 +91,7 @@ func _initialize() -> void:
 		await _test_scrolling()
 		await _test_highlight_in_view(Vector2i(1920, 1080))
 		await _test_highlight_in_view(Vector2i(1280, 720))
+		await _test_wheel()
 		await _test_four_by_three()
 		root.remove_child(viewport)
 		viewport.free()
@@ -710,8 +712,8 @@ func _test_row_looks() -> void:
 ## E15 with section 1's scrolling: a log too long for the panel shows the Scroll's bar, 6 wide along the panel's right
 ## edge, which takes its width from the log while shown. After each change the Scroll jumps to its end, so the newest
 ## entry and the Continue or the options after it show inside the panel. Over the log the wheel scrolls it and leaves
-## the highlight alone (E8 reads the wheel only once the Scroll has not taken it); the scroll it gave stays until the
-## next change, and at the log's end the wheel goes on to the highlight. A log that fits again hides the bar.
+## the highlight alone; the scroll it gave stays until the next change, and at the log's end the wheel does nothing.
+## A log that fits again hides the bar.
 func _test_scrolling() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
@@ -772,8 +774,8 @@ func _test_scrolling() -> void:
 	_check("the wheel scrolls it back down to its end, the highlight still alone (got %s, highlight %d)" % [bar.value, ui._highlight],
 		is_equal_approx(bar.value, end) and ui._highlight == 0)
 	_button(over_log, MOUSE_BUTTON_WHEEL_DOWN)
-	_check("at its end the log takes no more, and the wheel moves the highlight (got %s, highlight %d)" % [bar.value, ui._highlight],
-		is_equal_approx(bar.value, end) and ui._highlight == 1)
+	_check("at its end the wheel over the log does nothing, the highlight still alone (got %s, highlight %d)" % [bar.value, ui._highlight],
+		is_equal_approx(bar.value, end) and ui._highlight == 0)
 
 	bar.value = 0.0
 	await process_frame
@@ -877,6 +879,99 @@ func _test_highlight_in_view(size: Vector2i) -> void:
 		ui._highlight == 2 and _whole(rows[2], view) and view.end.y - box.end.y < unit)
 	await _free_stubbed(pair)
 	viewport.size = Vector2i(1920, 1080)
+
+
+## The wheel as ruled for the Side Log: while the log can scroll, its bar shown, the wheel over it, rows included,
+## only scrolls it. At either end it does nothing and it never moves the highlight. With no bar, and anywhere outside
+## the panel, it moves the highlight (E8). Each turn over the log starts from Option2 highlighted, so a turn that
+## reached the highlight would move it either way.
+func _test_wheel() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	# 21 one-line entries and three rows outgrow the Scroll by little, so the rows show whole at the log's top and end.
+	var logged := []
+	for i in 21:
+		logged.append(_line(i + 1, "Line %d of the talk." % (i + 1)))
+	var options := ["North.", "South.", "East."]
+	stub.set_log(logged)
+	stub.show_line(Stub.line("Line 21 of the talk.", options))
+	await _settle(ui)
+	var scroll := _part(ui, "Scroll") as ScrollContainer
+	var rows := [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
+	var shown := _entries(ui)
+	if scroll == null or rows.has(null) or shown.size() != 21:
+		_check("21 entries and three options in a Scroll", false)
+		await _free_stubbed(pair)
+		return
+	var bar := scroll.get_v_scroll_bar()
+	var view := scroll.get_global_rect()
+	var end := bar.value
+	_check("the log outgrows the Scroll by little: the bar shows, the Scroll at its end, every row whole (got %s of %s)" % [end, bar.max_value - bar.page],
+		bar.visible and end > 0.0 and absf(end - (bar.max_value - bar.page)) <= 0.01 and rows.all(func(row: Control) -> bool: return _whole(row, view)))
+	var entry: Control = shown[10]
+
+	ui.highlight(1, "keys")
+	_move(_center(entry))
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_DOWN)
+	_check("at the log's end the wheel down over an entry does nothing (got %s of %s, highlight %d)" % [bar.value, end, ui._highlight],
+		bar.value == end and ui._highlight == 1)
+	ui.highlight(1, "keys")
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_UP)
+	_check("the wheel up from the end scrolls the log and leaves the highlight (got %s from %s, highlight %d)" % [bar.value, end, ui._highlight],
+		bar.value < end and ui._highlight == 1)
+	bar.value = 0.0
+	await process_frame
+	_check("at the log's top every row shows whole too", rows.all(func(row: Control) -> bool: return _whole(row, view)))
+	ui.highlight(1, "keys")
+	_move(_center(entry))
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_UP)
+	_check("at the log's top the wheel up over an entry does nothing (got %s, highlight %d)" % [bar.value, ui._highlight],
+		bar.value == 0.0 and ui._highlight == 1)
+	_move(_center(rows[1]))
+	ui.highlight(1, "keys")
+	_button(_center(rows[1]), MOUSE_BUTTON_WHEEL_UP)
+	_check("nor does the wheel up over the option row the pointer lights there (got %s, highlight %d)" % [bar.value, ui._highlight],
+		bar.value == 0.0 and ui._highlight == 1)
+	bar.value = end
+	await process_frame
+	_move(_center(rows[1]))
+	ui.highlight(1, "keys")
+	_button(_center(rows[1]), MOUSE_BUTTON_WHEEL_DOWN)
+	_check("nor the wheel down over that row at the log's end (got %s of %s, highlight %d)" % [bar.value, end, ui._highlight],
+		bar.value == end and ui._highlight == 1)
+
+	stub.set_log([_line(1, "Short.")])
+	stub.show_line(Stub.line("Short.", options))
+	await _settle(ui)
+	entry = _only_entry(ui)
+	if entry == null:
+		_check("a short log shows its one entry", false)
+		await _free_stubbed(pair)
+		return
+	_move(_center(entry))
+	var seen := []
+	for turn in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		_button(_center(entry), turn)
+		seen.append(ui._highlight)
+	_check("with no bar the wheel over the log moves the highlight, down twice then up (got %s)" % [seen], not bar.visible and seen == [0, 1, 0])
+	_move(_center(rows[2]))
+	_button(_center(rows[2]), MOUSE_BUTTON_WHEEL_UP)
+	_check("and so does the wheel over the option row the pointer lights (got highlight %d)" % ui._highlight, ui._highlight == 1)
+
+	stub.set_log(logged)
+	stub.show_line(Stub.line("Line 21 of the talk.", options))
+	await _settle(ui)
+	_move(EMPTY)
+	end = bar.value
+	seen = []
+	for turn in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		_button(EMPTY, turn)
+		seen.append(ui._highlight)
+	_check("with the bar shown the wheel outside the panel moves the highlight and leaves the log (got %s, %s of %s)" % [seen, bar.value, end],
+		bar.visible and seen == [0, 1, 0] and bar.value == end)
+	await _free_stubbed(pair)
 
 
 ## Section 7 item 11: the panel is 640 at any aspect ratio, at the stage's right edge, with Back and Leave in its
