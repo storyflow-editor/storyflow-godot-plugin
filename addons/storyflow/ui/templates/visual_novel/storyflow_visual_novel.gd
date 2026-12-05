@@ -8,8 +8,8 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## the scene's hidden OptionTemplate, named Option1, Option2 and so on, so restyling a row means editing that row. The
 ## Background draws the line's picture or the last one the story set; it hides without one. The Portrait draws the
 ## speaker's picture contained in its square and standing on the square's bottom edge; it hides for narration and for
-## a speaker without one. The plate hides for narration. The Line keeps the line's breaks and shows each of its text
-## blocks on a line of its own after it. It cuts what passes the lines the scene lets it show. The base,
+## a speaker without one. The plate hides for narration. The Line keeps the line's breaks, a CRLF as one, and shows each
+## of its text blocks on a line of its own after it. It cuts what passes the lines the scene lets it show. The base,
 ## storyflow_template_ui.gd, makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 @onready var _background: TextureRect = %Background
@@ -55,7 +55,8 @@ func _show_portrait(picture: Texture2D) -> void:
 	_picture.texture = picture
 
 
-## The line's text, then its text blocks, each on a line of its own; an empty part takes none.
+## The line's text, then its text blocks, each on a line of its own; an empty part takes none. A CRLF becomes a LF, so
+## it is one break: Godot 4.6 breaks a Label at its CR too.
 static func _line_text(state: StoryFlowDialogueState) -> String:
 	var parts := PackedStringArray()
 	if not state.text.is_empty():
@@ -63,4 +64,4 @@ static func _line_text(state: StoryFlowDialogueState) -> String:
 	for block in state.text_blocks:
 		if not block.text.is_empty():
 			parts.append(block.text)
-	return "\n".join(parts)
+	return "\n".join(parts).replace("\r\n", "\n")

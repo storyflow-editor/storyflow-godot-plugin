@@ -611,11 +611,12 @@ func _test_line_text() -> void:
 	_check("34 a line, the first baseline at y 835 (got %d, %s)" % [line.get_line_height(0), line.get_global_rect().position.y + settings.font.get_ascent(29)],
 		line.get_line_height(0) == LINE_HEIGHT and absf(line.get_global_rect().position.y + settings.font.get_ascent(29) - 835.0) <= 0.01)
 
+	# A CRLF is one break, as in StoryFlow Editor: Godot 4.6 breaks a Label at its CR too.
 	var breaks := "One\nTwo\n\nThree  four\t five\r\nsix"
 	stub.show_line(Stub.line(breaks))
 	await _settle(ui)
-	_check("the Line keeps its line breaks and runs of spaces (E13) (got %s, %d lines)" % [JSON.stringify(line.text), line.get_line_count()],
-		line.text == breaks and line.get_line_count() == 5 and line.get_visible_line_count() == 5)
+	_check("the Line keeps its line breaks and runs of spaces, a CRLF as one break (E13) (got %s, %d lines)" % [JSON.stringify(line.text), line.get_line_count()],
+		line.text == breaks.replace("\r\n", "\n") and line.get_line_count() == 5 and line.get_visible_line_count() == 5)
 
 	var with_blocks: Object = Stub.line("The rain had not stopped.")
 	for text in ["A door creaks.", "", "Somewhere, a bell."]:
