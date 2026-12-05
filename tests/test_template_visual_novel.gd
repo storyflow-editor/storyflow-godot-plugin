@@ -849,7 +849,7 @@ func _test_four_by_three() -> void:
 
 ## Section 3's rules in W on a stage narrower than the options' 760: a 1080x1920 viewport makes the stage 607.5 wide.
 ## The Background and the box span it, the box's right column follows its right edge and the plate keeps its place,
-## while the Portrait's square and the options' list keep their size, centred, and overflow the stage, as in Play.
+## while the Portrait's square and the options' list keep their size and stay centred, overflowing the stage as in Play.
 func _test_narrow_stage() -> void:
 	viewport.size = Vector2i(1080, 1920)
 	var pair := _stubbed()
