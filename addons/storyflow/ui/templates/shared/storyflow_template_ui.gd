@@ -57,12 +57,13 @@ extends Control
 ## [b]Option rows.[/b] A template that lists its options as buttons makes them with [method _show_rows]:
 ## copies of the hidden Button named OptionTemplate under the Stage, added beside it and named Option1,
 ## Option2 and so on. Each shows its text in its Label named Text and is as tall as that text needs once
-## wrapped, never shorter than the OptionTemplate. They are [member _rows], Option1 first, which
-## [method _option_controls] gives unless the template overrides it. [method _on_highlight_changed] dresses
-## each row with [method _dress], which gives the highlighted row the OptionTemplate's hover look and the
-## others its normal one; a template whose rows look otherwise overrides [method _dress]. [method _collapse]
-## collapses white space in a text and [method _subtitle] gives a line as one text, both as StoryFlow Editor
-## does.
+## wrapped, never shorter than the OptionTemplate. The rows exist only after the base's set-up, so not in
+## a template's _ready. Without the OptionTemplate or its Text, [method _show_rows] makes no rows and
+## reports it once. The rows are [member _rows], Option1 first, which [method _option_controls] gives
+## unless the template overrides it. [method _on_highlight_changed] dresses each row with [method _dress],
+## which gives the highlighted row the OptionTemplate's hover look and the others its normal one; a
+## template whose rows look otherwise overrides [method _dress]. [method _collapse] collapses white space
+## in a text and [method _subtitle] gives a line as one text, both as StoryFlow Editor does.
 
 # Preloaded by path so parsing never depends on the global class name cache,
 # which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
@@ -125,6 +126,8 @@ var _options_part: CanvasItem = null
 var _option_template: Button = null
 ## The option rows [method _show_rows] keeps, Option1 first.
 var _rows: Array = []
+## Whether [method _show_rows] has reported a missing OptionTemplate or Text, which it reports once.
+var _rows_reported := false
 ## The white space StoryFlow Editor collapses in a text (CSS white-space: normal).
 var _white_space := RegEx.create_from_string("[ \\t\\n\\r\\f]+")
 
@@ -293,7 +296,7 @@ func _set_up() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	_stage = get_node_or_null(^"Stage") as Control
 	if _stage == null:
-		push_error("StoryFlow Editor dialogue template '%s' has no Control named Stage." % name)
+		_report("StoryFlow Editor dialogue template '%s' has no Control named Stage." % name)
 		return
 	_stage.mouse_filter = MOUSE_FILTER_STOP
 	_stage.set_anchors_preset(PRESET_TOP_LEFT)
@@ -315,6 +318,11 @@ func _set_up() -> void:
 	_apply_scale()
 	_let_clicks_through()
 	_sync()
+
+
+## Reports [param message], about a template built wrong, as an error. A test overrides it to read the message.
+func _report(message: String) -> void:
+	push_error(message)
 
 
 func _apply_scale() -> void:
@@ -676,7 +684,14 @@ func _move_highlight(step: int) -> void:
 # =============================================================================
 
 ## Keeps one row in [member _rows] per text in [param texts], each showing its text. A row the last line had is kept.
+## Without the hidden Button named OptionTemplate holding a Label named Text it keeps no rows and reports that once.
 func _show_rows(texts: Array) -> void:
+	if _option_template == null or not (_option_template.get_node_or_null(^"Text") is Label):
+		if not _rows_reported:
+			_rows_reported = true
+			_report(("StoryFlow Editor dialogue template '%s' has no hidden Button named OptionTemplate under its Stage "
+				+ "holding a Label named Text, which its option rows copy.") % name)
+		return
 	var list := _option_template.get_parent()
 	while _rows.size() > texts.size():
 		var gone: Button = _rows.pop_back()

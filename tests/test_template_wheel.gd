@@ -9,9 +9,9 @@ extends SceneTree
 ## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
 ## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
 ## past the count, the pointer following the highlight (section 4.6), a press dragged off its segment and the colours
-## the list shares with the ring (section 7, item 2). Then two restyles the template still dresses (a row box that
-## takes no fill and a LabelSettings on the labels and on the rows' text) and story text shown as written and
-## collapsed (E13).
+## the list shares with the ring (section 7, item 2). Then three restyles the template still takes (a row box that
+## takes no fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all) and story text shown
+## as written and collapsed (E13).
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##
@@ -107,6 +107,14 @@ class InkedWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/sto
 		super(ink)
 
 
+## The Dialogue Wheel noting what the base reports instead of printing it, which fails the run.
+class ReportingWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_dialogue_wheel.gd":
+	var reports := []
+
+	func _report(message: String) -> void:
+		reports.append(message)
+
+
 func _initialize() -> void:
 	await process_frame
 	scene = load(SCENE) as PackedScene
@@ -134,6 +142,7 @@ func _initialize() -> void:
 		await _test_shared_colours()
 		await _test_textured_rows()
 		await _test_label_settings_colours()
+		await _test_missing_option_template()
 		await _test_story_text()
 		await _test_editor_preview()
 		root.remove_child(viewport)
@@ -681,7 +690,7 @@ func _test_shared_colours() -> void:
 	var hover_fill := Color("#2080ffcc")
 	var hover_text := Color("#40ff40")
 	var restyle := func(root_node: Node):
-		var wheel = _inked(root_node.get_node("Stage").find_child("Wheel", true, false))
+		var wheel = _with_script(root_node.get_node("Stage").find_child("Wheel", true, false), InkedWheel)
 		wheel.normal_fill = normal_fill
 		wheel.hover_fill = hover_fill
 		wheel.hover_text = hover_text
@@ -719,16 +728,16 @@ func _test_shared_colours() -> void:
 	await _free_stubbed(pair)
 
 
-## [param wheel], the scene's Wheel out of the tree, as an [InkedWheel] with every saved value it had.
-func _inked(wheel: Control) -> Control:
+## [param node], a node of the scene out of the tree, running [param script] with every saved value it had.
+func _with_script(node: Node, script: Script) -> Node:
 	var exports := {}
-	for property in wheel.get_property_list():
+	for property in node.get_property_list():
 		if (property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE) != 0 and (property.usage & PROPERTY_USAGE_STORAGE) != 0:
-			exports[property.name] = wheel.get(property.name)
-	wheel.set_script(InkedWheel)
+			exports[property.name] = node.get(property.name)
+	node.set_script(script)
 	for property in exports:
-		wheel.set(property, exports[property])
-	return wheel
+		node.set(property, exports[property])
+	return node
 
 
 ## Ledger 188: a row box that is not a StyleBoxFlat, a texture's nine-slice say, can't take the Wheel's fills. The rows
@@ -806,6 +815,33 @@ func _test_label_settings_colours() -> void:
 	_check("the LabelSettings the scene gave the labels and the OptionTemplate's Text stay as they were",
 		labels_look.font_color == Color.WHITE and rows_look.font_color == Color.WHITE
 		and (_part(ui, "OptionTemplate").get_node("Text") as Label).label_settings == rows_look)
+	await _free_stubbed(pair)
+
+
+## A restyle that drops the OptionTemplate leaves the ring working, with no error on null: the base reports the missing
+## OptionTemplate once, at the first line, and seven options show no rows.
+func _test_missing_option_template() -> void:
+	var restyle := func(root_node: Node):
+		var template := root_node.get_node("Stage").find_child("OptionTemplate", true, false)
+		template.get_parent().remove_child(template)
+		template.free()
+		_with_script(root_node, ReportingWheel)
+	var pair := _stubbed(restyle)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_check("with no OptionTemplate the ring still shows its options", _shown(_part(ui, "Option1"))
+		and (_part(ui, "OptionLabel3") as Label).text == "C.")
+	_check("and the base reports the missing OptionTemplate and its Text once (got %s)" % [ui.reports],
+		ui.reports.size() == 1 and "OptionTemplate" in ui.reports[0] and "Text" in ui.reports[0])
+	var texts := []
+	for i in 7:
+		texts.append("Path %d." % (i + 1))
+	stub.show_line(Stub.line("Which path?", texts))
+	await _settle(ui)
+	_check("seven options show no rows and no second report", _row(ui, "Option1") == null and ui.reports.size() == 1)
 	await _free_stubbed(pair)
 
 

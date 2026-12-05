@@ -235,6 +235,31 @@ class CountingFont extends FontFile:
 		return null
 
 
+## A template that lists its options with the base's rows but is built without their hidden OptionTemplate, or with
+## one that holds no Label named Text. It notes what the base reports instead of printing it, which fails the run.
+class RowlessTemplate extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd":
+	const DialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
+	## Each message the base reported.
+	var reports: Array = []
+
+	## With [param button], the Stage holds a hidden OptionTemplate with no Label named Text.
+	func _init(button: bool) -> void:
+		var stage := Control.new()
+		stage.name = "Stage"
+		add_child(stage)
+		if button:
+			var template := Button.new()
+			template.name = "OptionTemplate"
+			template.visible = false
+			stage.add_child(template)
+
+	func _show_state(state: DialogueState, _how: String) -> void:
+		_show_rows(state.options.map(func(option): return option.text))
+
+	func _report(message: String) -> void:
+		reports.append(message)
+
+
 func _initialize() -> void:
 	await process_frame
 	manager = Manager.new()
@@ -269,6 +294,7 @@ func _initialize() -> void:
 	await _test_first_motion_over_a_kept_row()
 	await _test_press_dragged_off_an_option()
 	await _test_press_dragged_onto_another_option()
+	await _test_missing_option_template()
 	root.remove_child(viewport)
 	viewport.free()
 	await process_frame
@@ -1138,3 +1164,25 @@ func _test_press_dragged_onto_another_option() -> void:
 	ui.free()
 	viewport.remove_child(stub)
 	stub.free()
+
+
+## A template that lists its options with the base's rows but lacks the hidden Button named OptionTemplate, or its
+## Label named Text, gets one error naming both and no rows, line after line, instead of errors on null.
+func _test_missing_option_template() -> void:
+	for button in [false, true]:
+		var what := "an OptionTemplate holding no Label named Text" if button else "no OptionTemplate"
+		var stub: Node = Stub.new()
+		viewport.add_child(stub)
+		var ui := RowlessTemplate.new(button)
+		ui.initialize_with_component(stub)
+		viewport.add_child(ui)
+		stub.start()
+		stub.show_line(Stub.line("A choice.", ["Yes.", "No."]))
+		stub.show_line(Stub.line("Another.", ["Maybe."]))
+		_check("with %s the base reports it once, naming the OptionTemplate and its Text (got %s)" % [what, ui.reports],
+			ui.reports.size() == 1 and "OptionTemplate" in ui.reports[0] and "Text" in ui.reports[0])
+		_check("with %s the template shows no rows" % what, ui._rows.is_empty())
+		for node in [ui, stub]:
+			viewport.remove_child(node)
+			node.free()
+		await process_frame

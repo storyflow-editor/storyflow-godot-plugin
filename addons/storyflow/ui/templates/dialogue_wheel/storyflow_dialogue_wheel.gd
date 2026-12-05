@@ -31,7 +31,9 @@ var _row_lit: StyleBoxFlat
 
 func _ready() -> void:
 	_line_gap = _wheel.offset_top - _line.offset_bottom
-	var shape := (_list.get_node(^"OptionTemplate") as Button).get_theme_stylebox("normal") as StyleBoxFlat
+	# Without an OptionTemplate there are no rows to fill: the base reports it when it makes them.
+	var template := _list.get_node_or_null(^"OptionTemplate") as Button
+	var shape := (template.get_theme_stylebox("normal") if template else null) as StyleBoxFlat
 	if shape:
 		_row_normal = _filled(shape, _wheel.normal_fill)
 		_row_lit = _filled(shape, _wheel.hover_fill)
