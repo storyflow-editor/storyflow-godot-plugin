@@ -103,7 +103,9 @@ func _write(label: RichTextLabel, entry: Dictionary) -> void:
 		label.add_text(entry.speaker.to_upper())
 		label.pop()
 		label.pop()
-		label.add_image(_gap, speaker_gap, 1)
+		# add_image reads a width of 0 as the texture's own shape, a gap 1 wide, so no gap takes no image.
+		if speaker_gap > 0:
+			label.add_image(_gap, speaker_gap, 1)
 	# The line's text blocks follow its text, each on a line of its own; an empty part takes none.
 	var parts := PackedStringArray()
 	for part in PackedStringArray([entry.text]) + entry.blocks:

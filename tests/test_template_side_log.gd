@@ -85,6 +85,7 @@ func _initialize() -> void:
 		viewport.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 		await _test_parity_walk()
 		await _test_entries()
+		await _test_no_speaker_gap()
 		await _test_story_text()
 		await _test_continue_and_options()
 		await _test_row_looks()
@@ -549,6 +550,21 @@ func _test_entries() -> void:
 	stub.set_log([])
 	await _settle(ui)
 	_check("an empty log shows no entry and the Log is absent", _entries(ui).is_empty() and not _shown(_part(ui, "Log")))
+	await _free_stubbed(pair)
+
+
+## A speaker_gap of 0 puts a line's text right after its speaker's name, with no gap image between them.
+func _test_no_speaker_gap() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	ui.speaker_gap = 0
+	stub.show_line(Stub.line("You came back.", [], "Mara"))
+	stub.set_log([_line(1, "You came back.", "Mara")])
+	await _settle(ui)
+	var entry := _only_entry(ui)
+	_check("with a speaker_gap of 0 the text follows the name with nothing between (got %s)" % JSON.stringify(entry.get_parsed_text() if entry else null),
+		entry != null and entry.get_parsed_text() == "MARAYou came back.")
 	await _free_stubbed(pair)
 
 
