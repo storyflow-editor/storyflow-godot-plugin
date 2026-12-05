@@ -47,6 +47,14 @@ extends Control
 ## tween of its own to [method register_tween], so that [method is_settled] waits for it. It types a
 ## state with the inherited [code]StoryFlowDialogueState[/code]. The base sets itself up on
 ## NOTIFICATION_READY, after the template's own _ready, which need not call super.
+##
+## [b]Option rows.[/b] A template that lists its options as buttons makes them with [method _show_rows]:
+## copies of the hidden Button named OptionTemplate under the Stage, added beside it and named Option1,
+## Option2 and so on. Each shows its text in its Label named Text and is as tall as that text needs once
+## wrapped, never shorter than the OptionTemplate. They are [member _rows], Option1 first, which the
+## template gives from [method _option_controls]. [method _dress] gives a row the OptionTemplate's hover
+## look or its normal one; a template whose rows look otherwise overrides it. [method _collapse] collapses
+## white space in a text as StoryFlow Editor does.
 
 # Preloaded by path so parsing never depends on the global class name cache,
 # which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
@@ -103,6 +111,12 @@ var _back_part: BaseButton = null
 var _leave_part: BaseButton = null
 var _line_part: CanvasItem = null
 var _options_part: CanvasItem = null
+## The hidden Button under the Stage each option row copies.
+var _option_template: Button = null
+## The option rows [method _show_rows] keeps, Option1 first.
+var _rows: Array = []
+## The white space StoryFlow Editor collapses in a text (CSS white-space: normal).
+var _white_space := RegEx.create_from_string("[ \\t\\n\\r\\f]+")
 
 
 ## Hands the template its component. Safe to call again, with the same component or another: the
@@ -279,6 +293,7 @@ func _set_up() -> void:
 	_options_part = _stage.find_child("Options", true, false) as CanvasItem
 	if _options_part == null:
 		_options_part = _stage.find_child("Wheel", true, false) as CanvasItem
+	_option_template = _stage.find_child("OptionTemplate", true, false) as Button
 	if _back_part:
 		_back_part.focus_mode = FOCUS_NONE
 		_back_part.pressed.connect(back)
@@ -571,6 +586,50 @@ func _move_highlight(step: int) -> void:
 		highlight(0 if step > 0 else count - 1, "keys")
 	else:
 		highlight(clampi(_highlight + step, 0, count - 1), "keys")
+
+
+# =============================================================================
+# Option rows
+# =============================================================================
+
+## Keeps one row in [member _rows] per text in [param texts], each showing its text. A row the last line had is kept.
+func _show_rows(texts: Array) -> void:
+	var list := _option_template.get_parent()
+	while _rows.size() > texts.size():
+		var gone: Button = _rows.pop_back()
+		list.remove_child(gone)
+		gone.queue_free()
+	while _rows.size() < texts.size():
+		var row := _option_template.duplicate() as Button
+		row.name = "Option%d" % (_rows.size() + 1)
+		row.visible = true
+		_dress(row, false)
+		row.get_node(^"Text").minimum_size_changed.connect(_fit_row.bind(row))
+		list.add_child(row)
+		_rows.append(row)
+	for i in texts.size():
+		(_rows[i].get_node(^"Text") as Label).text = texts[i]
+
+
+## Dresses [param row] in the OptionTemplate's hover look while [param lit] and in its normal look otherwise, in every
+## state Godot draws a button in, so the look follows the highlight alone: a row a new line keeps under a still pointer
+## stays hovered for Godot with no highlight.
+func _dress(row: Button, lit: bool) -> void:
+	var box := _option_template.get_theme_stylebox("hover" if lit else "normal")
+	for state in ["normal", "hover", "pressed"]:
+		row.add_theme_stylebox_override(state, box)
+
+
+## Makes [param row] as tall as its wrapped text needs, never shorter than the OptionTemplate.
+func _fit_row(row: Button) -> void:
+	var text := row.get_node(^"Text") as Control
+	var needed := text.get_combined_minimum_size().y + text.offset_top - text.offset_bottom
+	row.custom_minimum_size.y = maxf(_option_template.custom_minimum_size.y, needed)
+
+
+## [param text] with each run of white space made one space and none at either end.
+func _collapse(text: String) -> String:
+	return _white_space.sub(text, " ", true).strip_edges()
 
 
 # =============================================================================

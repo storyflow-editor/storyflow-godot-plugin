@@ -9,14 +9,10 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## on. A row takes its shape from the OptionTemplate and its fills and text colours from the Wheel, so one value
 ## restyles the ring and the list. The Line hangs above the Wheel's top, which stays put while the Wheel hides, or
 ## above the list's top, rising with it, as far above either as the scene puts it above the Wheel. The base,
-## storyflow_template_ui.gd, does the keys, the highlight, the clicks, Back, Leave and the fades.
+## storyflow_template_ui.gd, makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 const WheelView = preload("res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd")
 
-## The white space StoryFlow Editor collapses in a text (CSS white-space: normal).
-var _white_space := RegEx.create_from_string("[ \\t\\n\\r\\f]+")
-## The rows of the list on screen, Option1 first: none while the options fit the ring.
-var _rows: Array = []
 ## The highlighted option, -1 for none.
 var _lit := -1
 ## How far the scene puts the Line's bottom above the Wheel's top.
@@ -28,14 +24,13 @@ var _row_lit: StyleBoxFlat
 @onready var _line: Label = %Line
 @onready var _wheel: WheelView = %Wheel
 @onready var _list: Container = %List
-@onready var _option_template: Button = %List.get_node(^"OptionTemplate")
 
 
 func _ready() -> void:
 	_line_gap = _wheel.offset_top - _line.offset_bottom
-	_row_normal = _filled(_option_template.get_theme_stylebox("normal"), _wheel.normal_fill)
-	_row_lit = _filled(_option_template.get_theme_stylebox("normal"), _wheel.hover_fill)
-	_dress(_option_template, false)
+	var shape := (_list.get_node(^"OptionTemplate") as Button).get_theme_stylebox("normal")
+	_row_normal = _filled(shape, _wheel.normal_fill)
+	_row_lit = _filled(shape, _wheel.hover_fill)
 	_list.resized.connect(_hang_line)
 	_hang_line()
 
@@ -52,6 +47,8 @@ func _show_state(state: StoryFlowDialogueState, how: String) -> void:
 	_wheel.visible = not texts.is_empty() and not listed
 	_wheel.show_options(texts, how != "update")
 	_show_rows(texts if listed else [])
+	for row in _rows:
+		_ink_row(row)
 	_list.visible = listed
 	_hang_line()
 
@@ -79,32 +76,9 @@ static func _subtitle(state: StoryFlowDialogueState) -> String:
 	return state.text if speaker.is_empty() else "%s: %s" % [speaker, state.text]
 
 
-## [param text] with each run of white space made one space and none at either end.
-func _collapse(text: String) -> String:
-	return _white_space.sub(text, " ", true).strip_edges()
-
-
-## Keeps one row per text in [param texts], each showing its text. A row the last line had is kept.
-func _show_rows(texts: Array) -> void:
-	while _rows.size() > texts.size():
-		var gone: Button = _rows.pop_back()
-		_list.remove_child(gone)
-		gone.queue_free()
-	while _rows.size() < texts.size():
-		var row := _option_template.duplicate() as Button
-		row.name = "Option%d" % (_rows.size() + 1)
-		row.visible = true
-		row.get_node(^"Text").minimum_size_changed.connect(_fit_row.bind(row))
-		_list.add_child(row)
-		_rows.append(row)
-		_ink_row(row)
-	for i in texts.size():
-		(_rows[i].get_node(^"Text") as Label).text = texts[i]
-
-
-## Dresses [param row] in the hover fill while [param lit] and in the normal fill otherwise, in every state Godot draws
-## a button in, so its box follows the highlight alone: a row a new line keeps under a still mouse stays hovered for
-## Godot with no highlight.
+## Dresses [param row] in the Wheel's hover fill while [param lit] and in its normal fill otherwise, in place of the
+## OptionTemplate's looks, in every state Godot draws a button in, so its box follows the highlight alone: a row a new
+## line keeps under a still mouse stays hovered for Godot with no highlight.
 func _dress(row: Button, lit: bool) -> void:
 	var box := _row_lit if lit else _row_normal
 	for state in ["normal", "hover", "pressed"]:
@@ -127,13 +101,6 @@ func _hang_line() -> void:
 	var top := _list.offset_bottom - _list.size.y if _list.visible else _wheel.offset_top
 	_line.offset_top = top - _line_gap
 	_line.offset_bottom = top - _line_gap
-
-
-## Makes [param row] as tall as its wrapped text needs, never shorter than the OptionTemplate.
-func _fit_row(row: Button) -> void:
-	var text := row.get_node(^"Text") as Control
-	var needed := text.get_combined_minimum_size().y + text.offset_top - text.offset_bottom
-	row.custom_minimum_size.y = maxf(_option_template.custom_minimum_size.y, needed)
 
 
 ## A copy of [param shape], the OptionTemplate's box, filled with [param fill].
