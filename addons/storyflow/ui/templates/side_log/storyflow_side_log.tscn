@@ -1,0 +1,220 @@
+[gd_scene load_steps=20 format=3]
+
+[ext_resource type="Script" path="res://addons/storyflow/ui/templates/side_log/storyflow_side_log.gd" id="1_script"]
+[ext_resource type="Theme" path="res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres" id="2_theme"]
+[ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Regular.ttf" id="3_rubik"]
+[ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Bold.ttf" id="4_rubik_bold"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/back.png" id="5_back"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/leave.png" id="6_leave"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/continue.png" id="7_continue"]
+
+[sub_resource type="FontVariation" id="FontVariation_text"]
+base_font = ExtResource("3_rubik")
+spacing_top = -1
+
+[sub_resource type="FontVariation" id="FontVariation_name"]
+base_font = ExtResource("4_rubik_bold")
+spacing_top = -1
+
+[sub_resource type="FontVariation" id="FontVariation_reply"]
+base_font = ExtResource("3_rubik")
+variation_transform = Transform2D(1, 0.25, 0, 1, 0, 0)
+spacing_top = -1
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.0313726, 0.0392157, 0.054902, 0.85098)
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_scroll"]
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_track"]
+content_margin_left = 3.0
+content_margin_right = 3.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_thumb"]
+bg_color = Color(0.478431, 0.478431, 0.478431, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="Theme" id="Theme_scroll"]
+VScrollBar/styles/grabber = SubResource("StyleBoxFlat_thumb")
+VScrollBar/styles/grabber_highlight = SubResource("StyleBoxFlat_thumb")
+VScrollBar/styles/grabber_pressed = SubResource("StyleBoxFlat_thumb")
+VScrollBar/styles/scroll = SubResource("StyleBoxEmpty_track")
+VScrollBar/styles/scroll_focus = SubResource("StyleBoxEmpty_track")
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
+bg_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_lit"]
+bg_color = Color(1, 1, 1, 0.0588235)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_row_focus"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_row"]
+line_spacing = 0.0
+font = SubResource("FontVariation_text")
+font_size = 23
+font_color = Color(0.886275, 0.690196, 0.290196, 1)
+
+[node name="StoryFlowSideLog" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+options_fade = 0.0
+sharp_fonts = Array[Font]([ExtResource("3_rubik"), ExtResource("4_rubik_bold")])
+
+[node name="Stage" type="Control" parent="."]
+layout_mode = 0
+offset_right = 1920.0
+offset_bottom = 1080.0
+
+[node name="Panel" type="PanelContainer" parent="Stage"]
+clip_contents = true
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -640.0
+grow_horizontal = 0
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Column" type="VBoxContainer" parent="Stage/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Header" type="MarginContainer" parent="Stage/Panel/Column"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 0
+
+[node name="HeaderRow" type="HBoxContainer" parent="Stage/Panel/Column/Header"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Back" type="Button" parent="Stage/Panel/Column/Header/HeaderRow"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("5_back")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Leave" type="Button" parent="Stage/Panel/Column/Header/HeaderRow"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+size_flags_horizontal = 10
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("6_leave")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Scroll" type="ScrollContainer" parent="Stage/Panel/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme = SubResource("Theme_scroll")
+theme_override_styles/panel = SubResource("StyleBoxEmpty_scroll")
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="Padding" type="MarginContainer" parent="Stage/Panel/Column/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 32
+
+[node name="Content" type="VBoxContainer" parent="Stage/Panel/Column/Scroll/Padding"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Log" type="VBoxContainer" parent="Stage/Panel/Column/Scroll/Padding/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="LineTemplate" type="RichTextLabel" parent="Stage/Panel/Column/Scroll/Padding/Content/Log"]
+visible = false
+auto_translate_mode = 2
+layout_mode = 2
+theme_override_colors/default_color = Color(0.901961, 0.913725, 0.933333, 1)
+theme_override_constants/line_separation = 0
+theme_override_fonts/normal_font = SubResource("FontVariation_text")
+theme_override_fonts/bold_font = SubResource("FontVariation_name")
+theme_override_font_sizes/normal_font_size = 23
+theme_override_font_sizes/bold_font_size = 23
+fit_content = true
+scroll_active = false
+autowrap_mode = 3
+
+[node name="ReplyTemplate" type="RichTextLabel" parent="Stage/Panel/Column/Scroll/Padding/Content/Log"]
+visible = false
+auto_translate_mode = 2
+layout_mode = 2
+theme_override_colors/default_color = Color(0.603922, 0.643137, 0.694118, 1)
+theme_override_constants/line_separation = 0
+theme_override_fonts/normal_font = SubResource("FontVariation_reply")
+theme_override_font_sizes/normal_font_size = 23
+fit_content = true
+scroll_active = false
+autowrap_mode = 3
+
+[node name="Options" type="VBoxContainer" parent="Stage/Panel/Column/Scroll/Padding/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="OptionTemplate" type="Button" parent="Stage/Panel/Column/Scroll/Padding/Content/Options"]
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_styles/focus = SubResource("StyleBoxEmpty_row_focus")
+theme_override_styles/hover = SubResource("StyleBoxFlat_row_lit")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_row_lit")
+theme_override_styles/normal = SubResource("StyleBoxFlat_row")
+
+[node name="Text" type="Label" parent="Stage/Panel/Column/Scroll/Padding/Content/Options/OptionTemplate"]
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_right = -12.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "1. Tell me what happened."
+label_settings = SubResource("LabelSettings_row")
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Continue" type="TextureRect" parent="Stage/Panel/Column/Scroll/Padding/Content"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+size_flags_horizontal = 0
+texture = ExtResource("7_continue")
+expand_mode = 1
+stretch_mode = 5
