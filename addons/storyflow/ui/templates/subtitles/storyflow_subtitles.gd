@@ -57,7 +57,7 @@ func _option_controls() -> Array:
 ## The highlighted row wears its hover look, as the pointer would give it. The others wear their own.
 func _on_highlight_changed(index: int) -> void:
 	for i in _rows.size():
-		_rows[i].add_theme_stylebox_override("normal", _option_template.get_theme_stylebox("hover" if i == index else "normal"))
+		_dress(_rows[i], i == index)
 
 
 ## The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing
@@ -84,11 +84,21 @@ func _show_options(options: Array) -> void:
 		var row := _option_template.duplicate() as Button
 		row.name = "Option%d" % (_rows.size() + 1)
 		row.visible = true
+		_dress(row, false)
 		row.get_node(^"Text").minimum_size_changed.connect(_fit_row.bind(row))
 		_options.add_child(row)
 		_rows.append(row)
 	for i in options.size():
 		(_rows[i].get_node(^"Text") as Label).text = _collapse(options[i].text)
+
+
+## Dresses [param row] in the OptionTemplate's hover look while [param lit] and in its normal look otherwise, in every
+## state Godot draws a button in, so the look follows the highlight alone: a row a new line keeps under a still pointer
+## stays hovered for Godot with no highlight.
+func _dress(row: Button, lit: bool) -> void:
+	var box := _option_template.get_theme_stylebox("hover" if lit else "normal")
+	for state in ["normal", "hover", "pressed"]:
+		row.add_theme_stylebox_override(state, box)
 
 
 ## Makes the Line as wide as the scene draws it or as the Column, whichever is less, centred in the Column.

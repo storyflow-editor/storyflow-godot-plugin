@@ -3,9 +3,10 @@ extends SceneTree
 ## StoryFlow Editor's build sheet for it (docs/ui-parity/build-sheet-subtitles-side-log.md in the editor's
 ## repository). The scene's Stage is the 1920x1080 frame before the base sizes it, so the Godot editor shows the
 ## template as it plays at 1080p. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity)
-## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own buttons:
-## ShowReplies twice, the first option twice, then Back. At each state every part shown sits where the sheet's
-## section 5 measured it, with the engine footer of ruling E7, and every other part is absent. Then, with
+## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own input:
+## ShowReplies twice, a click on the first option, the pointer's first motion over the next line's first option and
+## Enter, then Back. At each state every part shown sits where the sheet's section 5 measured it, with the engine
+## footer of ruling E7, and every other part is absent. Then, with
 ## tests/template_test_stub.gd: ShowReplies on lines that can't go on (R37, E11), story text that looks like
 ## markup, white space and a long word (Review Focus 2), an empty line, a wrapped row, the rows' looks, a keyboard
 ## highlight ending with its line, a Line a restyle lifts and a portrait stage, where the Line keeps the sheet's
@@ -73,6 +74,9 @@ func _initialize() -> void:
 		viewport = SubViewport.new()
 		viewport.size = Vector2i(1920, 1080)
 		root.add_child(viewport)
+		# A game's window hears from the system that the pointer is over it. A SubViewport outside a container never
+		# does, and until it does Godot hands a Control under the pointer none of its motions.
+		viewport.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 		await _test_parity_walk()
 		await _test_show_replies()
 		await _test_line_text()
@@ -265,6 +269,22 @@ func _fill(row: Control) -> Color:
 	return box.bg_color if box else Color.TRANSPARENT
 
 
+## The fill each option row draws now, Option1 first.
+func _fills(ui: Node) -> Array:
+	var fills := []
+	var index := 1
+	while _part(ui, "Option%d" % index):
+		fills.append(_fill(_part(ui, "Option%d" % index)))
+		index += 1
+	return fills
+
+
+## The text of the newest reply in [param component]'s log, the option the last choice took.
+func _last_reply(component: Node) -> String:
+	var replies: Array = component.get_dialogue_log().filter(func(entry): return entry.kind == "reply")
+	return replies.back().text if not replies.is_empty() else ""
+
+
 ## The Stage as the scene holds it, instantiated and in no tree, so before the base sizes it: the 1080p frame at
 ## the origin, which is what the Godot editor shows.
 func _test_stage_design_rect() -> void:
@@ -276,7 +296,9 @@ func _test_stage_design_rect() -> void:
 	ui.free()
 
 
-## The parity contract's walk with the parts at each state, each step taken through the template's own buttons.
+## The parity contract's walk with the parts at each state, each step taken through the template's own input. The row
+## the click chose is kept for the next line: it draws the normal fill until the pointer moves, and Enter chooses it
+## once the pointer's first motion over it has highlighted it.
 func _test_parity_walk() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -317,9 +339,19 @@ func _test_parity_walk() -> void:
 	_check("options-6: the Line reads Mara's warning", line.text == "Mara: Then choose carefully.")
 	_check("options-6: the rows read the options in order",
 		_row_texts(ui) == ["Stay here.", "Head for the river.", "Ask about the letter.", "Check the door.", "Wait for Ren.", "Say nothing."])
-
-	_click(_center(_part(ui, "Option1")))
-	_check("a click on Option1 chooses again", _node(component) == LAST)
+	# The click left the pointer where Option1 was. The next line keeps that row, which Godot still counts as hovered
+	# though the six rows hang it higher, and puts its new Option4 under the pointer.
+	_check("options-6: with the pointer where the click left it, every row draws the normal fill and none is highlighted (got %s, highlight %d)"
+		% [_fills(ui), ui._highlight],
+		_fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)) and ui._highlight == -1)
+	var first := _part(ui, "Option1")
+	_move(_center(first))
+	_check("the pointer's first motion inside Option1 highlights it and it alone draws the hover fill (got %s, highlight %d)"
+		% [_fills(ui), ui._highlight],
+		ui._highlight == 0 and first.has_focus() and _fill(first).is_equal_approx(ROW_LIT)
+		and _fills(ui).slice(1).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)))
+	_key(KEY_ENTER)
+	_check("Enter then chooses it", _node(component) == LAST and _last_reply(component) == "Stay here.")
 	await _settle(ui)
 	_check_parts(ui, "log", _with(plain, {"Back": BACK}))
 	_check("log: the Line reads Ren's line", line.text == "Ren: Whatever you decide, decide it now.")

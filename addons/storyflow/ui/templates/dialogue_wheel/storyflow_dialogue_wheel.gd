@@ -21,7 +21,7 @@ var _rows: Array = []
 var _lit := -1
 ## How far the scene puts the Line's bottom above the Wheel's top.
 var _line_gap := 0.0
-## A row's box in the Wheel's normal fill and in its hover fill, which hover, pressed and the highlight wear.
+## A row's box in the Wheel's normal fill and in its hover fill, which the highlighted row wears.
 var _row_normal: StyleBoxFlat
 var _row_lit: StyleBoxFlat
 
@@ -35,9 +35,7 @@ func _ready() -> void:
 	_line_gap = _wheel.offset_top - _line.offset_bottom
 	_row_normal = _filled(_option_template.get_theme_stylebox("normal"), _wheel.normal_fill)
 	_row_lit = _filled(_option_template.get_theme_stylebox("normal"), _wheel.hover_fill)
-	_option_template.add_theme_stylebox_override("normal", _row_normal)
-	_option_template.add_theme_stylebox_override("hover", _row_lit)
-	_option_template.add_theme_stylebox_override("pressed", _row_lit)
+	_dress(_option_template, false)
 	_list.resized.connect(_hang_line)
 	_hang_line()
 
@@ -67,7 +65,7 @@ func _option_controls() -> Array:
 func _on_highlight_changed(index: int) -> void:
 	_lit = index
 	for i in _rows.size():
-		_rows[i].add_theme_stylebox_override("normal", _row_lit if i == index else _row_normal)
+		_dress(_rows[i], i == index)
 		_ink_row(_rows[i])
 	register_tween(_wheel.highlight(index))
 
@@ -97,21 +95,27 @@ func _show_rows(texts: Array) -> void:
 		row.name = "Option%d" % (_rows.size() + 1)
 		row.visible = true
 		row.get_node(^"Text").minimum_size_changed.connect(_fit_row.bind(row))
-		# A row redraws as it is hovered, pressed or let go: its text follows.
-		row.draw.connect(_ink_row.bind(row))
 		_list.add_child(row)
 		_rows.append(row)
+		_ink_row(row)
 	for i in texts.size():
 		(_rows[i].get_node(^"Text") as Label).text = texts[i]
 
 
-## Colours [param row]'s text in the Wheel's hover text colour while the row is highlighted, hovered or pressed, and
-## in its normal text colour otherwise.
+## Dresses [param row] in the hover fill while [param lit] and in the normal fill otherwise, in every state Godot draws
+## a button in, so its box follows the highlight alone: a row a new line keeps under a still mouse stays hovered for
+## Godot with no highlight.
+func _dress(row: Button, lit: bool) -> void:
+	var box := _row_lit if lit else _row_normal
+	for state in ["normal", "hover", "pressed"]:
+		row.add_theme_stylebox_override(state, box)
+
+
+## Colours [param row]'s text in the Wheel's hover text colour while the row is highlighted and in its normal text
+## colour otherwise.
 func _ink_row(row: Button) -> void:
 	var index := _rows.find(row)
-	var mode := row.get_draw_mode()
-	var lit := (index >= 0 and index == _lit) or mode == BaseButton.DRAW_HOVER or mode == BaseButton.DRAW_PRESSED
-	var ink := _wheel.hover_text if lit else _wheel.normal_text
+	var ink := _wheel.hover_text if index >= 0 and index == _lit else _wheel.normal_text
 	var text := row.get_node(^"Text") as Label
 	if text.get_theme_color("font_color") != ink:
 		text.add_theme_color_override("font_color", ink)

@@ -4,11 +4,12 @@ extends SceneTree
 ## repository). The scene's Stage is the 1920x1080 frame before the base sizes it, so the Godot editor shows the
 ## template as it plays at 1080p. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity)
 ## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own input: a click on
-## the stage twice, a click on the first option's segment twice, then Back. At each state every part shown sits where
-## the sheet's section 6 measured it, with the engine's Leave of ruling E7, every other part is absent and the labels
-## sit beside their segments (section 4.4). Then, with tests/template_test_stub.gd: the options' hit areas, one option,
-## seven and ten options in a list, keys past the count, the pointer following the highlight (section 4.6), the
-## colours the list shares with the ring (section 7, item 2) and story text shown as written and collapsed (E13).
+## the stage twice, a click on the first option's segment, the mouse's first motion inside the next line's first
+## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
+## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
+## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
+## past the count, the pointer following the highlight (section 4.6), the colours the list shares with the ring
+## (section 7, item 2) and story text shown as written and collapsed (E13).
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##
@@ -104,6 +105,9 @@ func _initialize() -> void:
 		viewport = SubViewport.new()
 		viewport.size = Vector2i(1920, 1080)
 		root.add_child(viewport)
+		# A game's window hears from the system that the pointer is over it. A SubViewport outside a container never
+		# does, and until it does Godot hands a Control under the pointer none of its motions.
+		viewport.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 		await _test_parity_walk()
 		await _test_hit_areas()
 		await _test_one_option()
@@ -321,6 +325,22 @@ func _ink(label: Label) -> Color:
 	return label.get_theme_color("font_color") if label else Color.TRANSPARENT
 
 
+## The options [param wheel] lights, by index.
+func _lit_options(wheel: Node) -> Array:
+	return range(6).filter(func(i: int) -> bool: return wheel._is_lit(i))
+
+
+## Every label of [param ui]'s ring wears [param wheel]'s normal text colour.
+func _unlit_labels(ui: Node, wheel: Node) -> bool:
+	return range(6).all(func(i: int) -> bool: return _ink(_part(ui, "OptionLabel%d" % (i + 1)) as Label) == wheel.normal_text)
+
+
+## The text of the newest reply in [param component]'s log, the option the last choice took.
+func _last_reply(component: Node) -> String:
+	var replies: Array = component.get_dialogue_log().filter(func(entry): return entry.kind == "reply")
+	return replies.back().text if not replies.is_empty() else ""
+
+
 ## The Stage as the scene holds it, instantiated and in no tree, so before the base sizes it: the 1080p frame at
 ## the origin, which is what the Godot editor shows.
 func _test_stage_design_rect() -> void:
@@ -333,7 +353,9 @@ func _test_stage_design_rect() -> void:
 
 
 ## The parity contract's walk with the parts at each state, each step taken through the template's own input: a click
-## on the stage goes on (E11), a click inside a segment chooses its option and a click on Back goes back.
+## on the stage goes on (E11), a click inside a segment chooses its option and a click on Back goes back. The segment
+## the click chose stays under the still mouse on the next line: it is not lit until the mouse moves, and Enter
+## chooses it once the mouse's first motion has highlighted it.
 func _test_parity_walk() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -373,9 +395,18 @@ func _test_parity_walk() -> void:
 	_check_parts(ui, "options-6", _with(SIX, chosen))
 	_check("options-6: the Line reads Mara's warning", line.text == "Mara: Then choose carefully.")
 	_check_labels(ui, "options-6", ["Stay here.", "Head for the river.", "Ask about the letter.", "Check the door.", "Wait for Ren.", "Say nothing."])
-
-	_click(_inside("right-top"))
-	_check("a click inside Option1's segment chooses again", _node(component) == LAST)
+	# The click left the mouse on Option1's segment, which the next line keeps in the same slot.
+	_check("options-6: with the mouse where the click left it, no option is lit, none is highlighted and the pointer rests (got lit %s, highlight %d, arrow %s)"
+		% [_lit_options(wheel), ui._highlight, wheel._arrow],
+		_lit_options(wheel).is_empty() and _unlit_labels(ui, wheel) and ui._highlight == -1 and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	_move(_inside("right-top") + Vector2(2, 1))
+	await _settle(ui)
+	_check("the mouse's first motion inside Option1's segment lights it, highlights it and sends the pointer out to it (got lit %s, highlight %d, arrow %s at %s)"
+		% [_lit_options(wheel), ui._highlight, wheel._arrow, wheel._angle],
+		_lit_options(wheel) == [0] and ui._highlight == 0 and wheel._arrow == 1.0 and wheel._circle == 1.0
+		and is_equal_approx(wheel._angle, WheelLayout.slot_angle("right-top")))
+	_key(KEY_ENTER)
+	_check("Enter then chooses it", _node(component) == LAST and _last_reply(component) == "Stay here.")
 	await _settle(ui)
 	_check_parts(ui, "log", _with(plain, {"Back": BACK}))
 	_check("log: the Line reads Ren's line", line.text == "Ren: Whatever you decide, decide it now.")

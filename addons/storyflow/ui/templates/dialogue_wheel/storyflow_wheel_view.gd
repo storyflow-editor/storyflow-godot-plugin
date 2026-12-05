@@ -15,8 +15,9 @@ extends Control
 ##
 ## The Wheel makes a button for each option, Option1 to Option6, at its segment's box. A button takes a point on its
 ## segment's polygon or in its label's box, so hovering or clicking either acts on the option. The rest of the Wheel
-## lets the mouse through. An option's segment, leader and label wear the hover colours while it is highlighted,
-## hovered or pressed.
+## lets the mouse through. An option's segment, leader and label wear the hover colours while it is highlighted, so
+## they agree with the pointer and the keys. The base highlights an option as the mouse enters it or first moves over
+## it; a button's own hover state lights nothing.
 ##
 ## The pointer follows the highlight. From rest it slides out of the hub to the highlighted option; out already, it
 ## turns there the short way round; both take WHEEL_POINTER.TURN_MS, easing out. From rest onto another angle it
@@ -54,9 +55,9 @@ class Segment extends Button:
 		return label != null and label.visible and label.get_rect().has_point(point + position)
 
 
-## The fills an option's segment, its leader and its row in the list of seven or more options wear. Hover, pressed
-## and the highlight wear the hover fill. The hub's near edge takes the normal fill's colour. Each export the ring
-## draws with redraws it when it changes.
+## The fills an option's segment, its leader and its row in the list of seven or more options wear. The highlighted
+## option wears the hover fill. The hub's near edge takes the normal fill's colour. Each export the ring draws with
+## redraws it when it changes.
 @export var normal_fill := Color("#8291a28c"):
 	set(value):
 		normal_fill = value
@@ -70,7 +71,7 @@ class Segment extends Button:
 	set(value):
 		disabled_fill = value
 		queue_redraw()
-## The colours an option's label and its row's text wear. Hover, pressed and the highlight wear the hover colour.
+## The colours an option's label and its row's text wear. The highlighted option wears the hover colour.
 @export var normal_text := Color("#fcfdfe")
 @export var hover_text := Color("#ff8a1f")
 ## The hub's far (top) colour, drawn at the layout's HUB.FAR alpha. The hub fades to the normal fill's colour at
@@ -134,8 +135,6 @@ func _ready() -> void:
 		for state in ["normal", "hover", "pressed", "disabled", "focus"]:
 			segment.add_theme_stylebox_override(state, none)
 		segment.label = get_node("OptionLabel%d" % (i + 1))
-		# A button redraws as it is hovered, pressed or let go: the ring and the labels follow.
-		segment.draw.connect(_paint)
 		add_child(segment)
 		_segments.append(segment)
 		_labels.append(segment.label)
@@ -189,14 +188,14 @@ func _in_editor() -> bool:
 	return Engine.is_editor_hint()
 
 
-## Whether the option at [param index] wears the hover look: highlighted, hovered or pressed.
+## Whether the option at [param index] wears the hover look: whether it is highlighted. A segment's own hover and press
+## states don't count, since one a new line keeps under a still mouse stays hovered for Godot with no highlight.
 func _is_lit(index: int) -> bool:
-	var mode: int = _segments[index].get_draw_mode()
-	return index == _lit or mode == BaseButton.DRAW_HOVER or mode == BaseButton.DRAW_PRESSED
+	return index == _lit
 
 
-## Colours the labels of the options lit now and redraws the ring. Runs whenever the highlight moves and whenever a
-## button redraws.
+## Colours the labels of the options lit now and redraws the ring. Runs whenever the highlight moves and whenever the
+## options change.
 func _paint() -> void:
 	for i in _slots.size():
 		var ink := hover_text if _is_lit(i) else normal_text
