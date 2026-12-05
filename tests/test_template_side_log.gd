@@ -584,6 +584,8 @@ func _test_story_text() -> void:
 	catalog.locale = TranslationServer.get_locale()
 	catalog.add_message(markup, "Translated.")
 	catalog.add_message(reply, "Translated.")
+	# The row reads its number before the option's text, so the catalog holds that whole text too.
+	catalog.add_message("1. " + reply, "Translated.")
 	TranslationServer.add_translation(catalog)
 	stub.show_line(Stub.line(markup, [reply], "Mara"))
 	stub.set_log([_line(1, markup, "Mara"), _reply(2, reply), _line(3, markup)])
