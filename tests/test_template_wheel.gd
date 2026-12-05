@@ -130,6 +130,7 @@ func _initialize() -> void:
 		await _test_pointer_turns_and_rests()
 		await _test_press_dragged_off()
 		await _test_shared_colours()
+		await _test_textured_rows()
 		await _test_story_text()
 		await _test_editor_preview()
 		root.remove_child(viewport)
@@ -345,12 +346,17 @@ func _center(control: Control) -> Vector2:
 	return control.get_global_rect().get_center()
 
 
-## The fill [param row] draws now: the box of its draw mode, as a Button picks it.
-func _fill(row: Control) -> Color:
+## The box [param row] draws now: the one of its draw mode, as a Button picks it.
+func _box(row: Control) -> StyleBox:
 	var button := row as Button
 	if button == null:
-		return Color.TRANSPARENT
-	var box := button.get_theme_stylebox(["normal", "pressed", "hover", "disabled", "hover_pressed"][button.get_draw_mode()]) as StyleBoxFlat
+		return null
+	return button.get_theme_stylebox(["normal", "pressed", "hover", "disabled", "hover_pressed"][button.get_draw_mode()])
+
+
+## The fill [param row] draws now: its box's, as a Button picks it.
+func _fill(row: Control) -> Color:
+	var box := _box(row) as StyleBoxFlat
 	return box.bg_color if box else Color.TRANSPARENT
 
 
@@ -718,6 +724,34 @@ func _inked(wheel: Control) -> Control:
 	for property in exports:
 		wheel.set(property, exports[property])
 	return wheel
+
+
+## Ledger 188: a row box that is not a StyleBoxFlat, a texture's nine-slice say, can't take the Wheel's fills. The rows
+## then wear the OptionTemplate's own normal and hover boxes, with no error, and the highlighted row its hover box.
+func _test_textured_rows() -> void:
+	var normal := StyleBoxTexture.new()
+	var hover := StyleBoxTexture.new()
+	var restyle := func(root_node: Node):
+		var template := root_node.get_node("Stage").find_child("OptionTemplate", true, false) as Button
+		template.add_theme_stylebox_override("normal", normal)
+		template.add_theme_stylebox_override("hover", hover)
+	var pair := _stubbed(restyle)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	var texts := []
+	for i in 7:
+		texts.append("Path %d." % (i + 1))
+	stub.show_line(Stub.line("Which path?", texts))
+	await _settle(ui)
+	var rows := range(7).map(func(i: int) -> Control: return _row(ui, "Option%d" % (i + 1)))
+	_check("with a textured OptionTemplate the list shows seven rows",
+		rows.all(func(row: Control) -> bool: return _shown(row)))
+	_check("each in the OptionTemplate's normal box", rows.all(func(row: Control) -> bool: return _box(row) == normal))
+	_key(KEY_DOWN)
+	_check("and the highlighted row in its hover box, the others in their normal one", _box(rows[0]) == hover
+		and rows.slice(1).all(func(row: Control) -> bool: return _box(row) == normal))
+	await _free_stubbed(pair)
 
 
 ## E13: story text shows exactly as written on the Line, a label and a row, even where a game's own translation

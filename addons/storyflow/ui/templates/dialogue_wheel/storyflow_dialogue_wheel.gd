@@ -7,9 +7,11 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## storyflow_wheel_view.gd, draws the ring and holds the options' colours. Seven options or more fit no ring: they
 ## are listed in its place, in rows that are copies of the scene's hidden OptionTemplate named Option1, Option2 and so
 ## on. A row takes its shape from the OptionTemplate and its fills and text colours from the Wheel, so one value
-## restyles the ring and the list. The Line hangs above the Wheel's top, which stays put while the Wheel hides, or
-## above the list's top, rising with it, as far above either as the scene puts it above the Wheel. The base,
-## storyflow_template_ui.gd, makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades.
+## restyles the ring and the list. Only a StyleBoxFlat takes a fill: with another box, a texture's nine-slice say, the
+## rows wear the OptionTemplate's own normal and hover boxes, as the base dresses rows. Only their text colours then
+## come from the Wheel. The Line hangs above the Wheel's top, which stays put while the Wheel hides, or above the list's
+## top, rising with it, as far above either as the scene puts it above the Wheel. The base, storyflow_template_ui.gd,
+## makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades.
 
 const WheelView = preload("res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd")
 
@@ -17,7 +19,8 @@ const WheelView = preload("res://addons/storyflow/ui/templates/dialogue_wheel/st
 var _lit := -1
 ## How far the scene puts the Line's bottom above the Wheel's top.
 var _line_gap := 0.0
-## A row's box in the Wheel's normal fill and in its hover fill, which the highlighted row wears.
+## A row's box in the Wheel's normal fill and in its hover fill, which the highlighted row wears: copies of the
+## OptionTemplate's normal box, null when that is not a StyleBoxFlat.
 var _row_normal: StyleBoxFlat
 var _row_lit: StyleBoxFlat
 
@@ -28,9 +31,10 @@ var _row_lit: StyleBoxFlat
 
 func _ready() -> void:
 	_line_gap = _wheel.offset_top - _line.offset_bottom
-	var shape := (_list.get_node(^"OptionTemplate") as Button).get_theme_stylebox("normal")
-	_row_normal = _filled(shape, _wheel.normal_fill)
-	_row_lit = _filled(shape, _wheel.hover_fill)
+	var shape := (_list.get_node(^"OptionTemplate") as Button).get_theme_stylebox("normal") as StyleBoxFlat
+	if shape:
+		_row_normal = _filled(shape, _wheel.normal_fill)
+		_row_lit = _filled(shape, _wheel.hover_fill)
 	_list.resized.connect(_hang_line)
 	_hang_line()
 
@@ -78,8 +82,12 @@ static func _subtitle(state: StoryFlowDialogueState) -> String:
 
 ## Dresses [param row] in the Wheel's hover fill while [param lit] and in its normal fill otherwise, in place of the
 ## OptionTemplate's looks, in every state Godot draws a button in, so its box follows the highlight alone: a row a new
-## line keeps under a still mouse stays hovered for Godot with no highlight.
+## line keeps under a still mouse stays hovered for Godot with no highlight. A box that takes no fill leaves the row to
+## the base, which dresses it in the OptionTemplate's own looks.
 func _dress(row: Button, lit: bool) -> void:
+	if _row_normal == null:
+		super(row, lit)
+		return
 	var box := _row_lit if lit else _row_normal
 	for state in ["normal", "hover", "pressed"]:
 		row.add_theme_stylebox_override(state, box)
@@ -104,7 +112,7 @@ func _hang_line() -> void:
 
 
 ## A copy of [param shape], the OptionTemplate's box, filled with [param fill].
-static func _filled(shape: StyleBox, fill: Color) -> StyleBoxFlat:
+static func _filled(shape: StyleBoxFlat, fill: Color) -> StyleBoxFlat:
 	var box := shape.duplicate() as StyleBoxFlat
 	box.bg_color = fill
 	return box
