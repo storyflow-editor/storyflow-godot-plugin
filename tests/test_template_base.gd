@@ -4,11 +4,11 @@ extends SceneTree
 ## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
 ## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
 ## shapes, Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
-## while the options fade in, keys pressed with Ctrl, Alt or Meta held, the digits by their place and a second
-## initialize. Then Leave, Back or a restart in the middle of a fade. tests/template_test_stub.gd stands in for
-## the component where a test sets what the story can't give: audio flags, a restore nobody announced Back's
-## availability for, a burst of log changes, the template's own tweens and rows a template keeps from line to
-## line. Then the shared theme and assets.
+## while the options fade in, keys pressed or the wheel turned with Ctrl, Alt or Meta held, keys read by their
+## label or their place and a second initialize. Then Leave, Back or a restart in the middle of a fade.
+## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio
+## flags, a restore nobody announced Back's availability for, a burst of log changes, the template's own tweens
+## and rows a template keeps from line to line. Then the shared theme and assets.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
@@ -262,13 +262,19 @@ func _click(at: Vector2) -> void:
 	_button(at, MOUSE_BUTTON_LEFT)
 
 
-func _button(at: Vector2, button: MouseButton) -> void:
+## Pushes a press of [param button] at [param at], then its release, as [param pressed] and [param released] ask,
+## with [param modifier] ("ctrl", "alt", "meta" or "shift") held.
+func _button(at: Vector2, button: MouseButton, pressed := true, released := true, modifier := "") -> void:
 	for down in [true, false]:
+		if (down and not pressed) or (not down and not released):
+			continue
 		var event := InputEventMouseButton.new()
 		event.button_index = button
 		event.position = at
 		event.global_position = at
 		event.pressed = down
+		if modifier != "":
+			event.set(modifier + "_pressed", true)
 		viewport.push_input(event)
 
 
@@ -430,6 +436,9 @@ func _test_pointer_and_wheel() -> void:
 	_check("the mouse wheel moves the highlight down", _highlight_is(ui, 2))
 	_button(EMPTY, MOUSE_BUTTON_WHEEL_UP)
 	_check("the mouse wheel moves the highlight up", _highlight_is(ui, 1))
+	_button(EMPTY, MOUSE_BUTTON_WHEEL_DOWN, true, false, "ctrl")
+	_check("Ctrl+wheel down is left to the game: unhandled, the highlight stays", not viewport.is_input_handled() and _highlight_is(ui, 1))
+	_button(EMPTY, MOUSE_BUTTON_WHEEL_DOWN, false, true, "ctrl")
 	_button(_center(ui.scroll), MOUSE_BUTTON_WHEEL_DOWN)
 	_check("a scroll box takes the wheel first", ui.scroll.scroll_vertical > 0 and _highlight_is(ui, 1))
 	await _dispose(component)
@@ -527,8 +536,9 @@ func _test_modified_keys() -> void:
 	await _dispose(component)
 
 
-## Ruling K5: 1 to 9 are read by the key's place, on the top row and the keypad, so a layout whose top row gives
-## & and other symbols unshifted (AZERTY) chooses too. F and the other keys are read by their label.
+## Ruling K5, refined: a key labelled as a key the dialogue uses goes by its label, so the keypad's 2 and 8 with
+## NumLock off (labelled Down and Up) move the highlight. Any other key is read as a digit by its place, on the top
+## row and the keypad, so a layout whose top row gives & and other symbols unshifted (AZERTY) chooses too.
 func _test_digits_by_position() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -543,8 +553,12 @@ func _test_digits_by_position() -> void:
 	_key(KEY_DOWN)
 	_key(KEY_U, true, true, KEY_F)
 	_check("a key in F's place labelled otherwise does nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
-	_key(KEY_KP_2)
-	_check("keypad 2 chooses the second option", _node(component) == LAST and _last_reply(component) == six[1])
+	_key(KEY_DOWN, true, true, KEY_KP_2)
+	_check("keypad 2 with NumLock off, labelled Down, moves the highlight and chooses nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 1))
+	_key(KEY_UP, true, true, KEY_KP_8)
+	_check("keypad 8 with NumLock off, labelled Up, moves the highlight up", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	_key(KEY_KP_2, true, true, KEY_KP_2)
+	_check("keypad 2 with NumLock on chooses the second option", _node(component) == LAST and _last_reply(component) == six[1])
 	await _dispose(component)
 
 

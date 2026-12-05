@@ -19,10 +19,12 @@ extends Control
 ## gave goes when the pointer leaves. While a dialogue runs, keys are read in _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
 ## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
-## leaves. The digits are read by the key's place on the top row or the keypad, so they work on any
-## layout, and the other keys by their label. A key pressed with Ctrl, Alt or Meta held is left to the
-## game, unhandled; Shift changes nothing. The wheel moves the highlight in _unhandled_input, so a scroll
-## container takes it first. A template that overrides _input or _unhandled_input calls super.
+## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, so the keypad's 8 and 2
+## move the highlight with NumLock off; any other key is read as a digit by its place on the top row or
+## the keypad, so the digits work on any layout. A key pressed or the wheel turned with Ctrl, Alt or Meta
+## held is left to the game, unhandled; Shift changes nothing. The wheel moves the highlight in
+## _unhandled_input, so a scroll container takes it first. A template that overrides _input or
+## _unhandled_input calls super.
 ##
 ## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
 ## ([method can_advance_now]). So that clicks reach the Stage, every Control under it that is not a
@@ -46,8 +48,8 @@ extends Control
 # which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
 const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
 
-## The keys the dialogue uses besides the digits, by their label: marked handled while a dialogue runs,
-## unless Ctrl, Alt or Meta is held.
+## The keys the dialogue uses besides the digits, by their label. A key with one of these labels is never
+## read as a digit. Marked handled while a dialogue runs, unless Ctrl, Alt or Meta is held.
 const DIALOGUE_KEYS := [KEY_UP, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER, KEY_F, KEY_SPACE, KEY_ESCAPE]
 ## The meta of an option row the base has bound, so a row a template keeps from line to line is bound once.
 const BOUND_ROW := &"storyflow_template_option"
@@ -557,8 +559,10 @@ func _input(event: InputEvent) -> void:
 	if key == null or not _active() or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return
 	var code := key.keycode
-	# The digits by the key's place, so they work on any layout. An event made in code may carry only a label.
-	var digit := _digit(key.physical_keycode if key.physical_keycode != KEY_NONE else code)
+	# A key labelled as a dialogue key goes by its label: the keypad's 2 and 8 with NumLock off are Down and Up.
+	# Any other key is a digit by its place, so the digits work on any layout. An event made in code may carry
+	# only a label.
+	var digit := 0 if code in DIALOGUE_KEYS else _digit(key.physical_keycode if key.physical_keycode != KEY_NONE else code)
 	if digit == 0 and code not in DIALOGUE_KEYS:
 		return
 	get_viewport().set_input_as_handled()
@@ -583,6 +587,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if wheel == null or not wheel.pressed or not _active() or _option_controls().is_empty():
 		return
 	if wheel.button_index != MOUSE_BUTTON_WHEEL_UP and wheel.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return
+	if wheel.ctrl_pressed or wheel.alt_pressed or wheel.meta_pressed:
 		return
 	get_viewport().set_input_as_handled()
 	if not _fading(_options_part):
