@@ -1,0 +1,208 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_dialogue_wheel.gd" id="1_script"]
+[ext_resource type="Theme" path="res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres" id="2_theme"]
+[ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Regular.ttf" id="3_rubik"]
+[ext_resource type="Script" path="res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd" id="4_view"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/back.png" id="5_back"]
+[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/leave.png" id="6_leave"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_line"]
+line_spacing = 0.0
+font_size = 23
+font_color = Color(0.988235, 0.996078, 1, 1)
+shadow_size = 6
+shadow_color = Color(0, 0, 0, 0.8)
+shadow_offset = Vector2(0, 2)
+
+[sub_resource type="Theme" id="Theme_options"]
+Label/constants/line_spacing = 0
+Label/font_sizes/font_size = 20
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_row_focus"]
+
+[node name="StoryFlowDialogueWheel" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+sharp_fonts = Array[Font]([ExtResource("3_rubik")])
+
+[node name="Stage" type="Control" parent="."]
+layout_mode = 0
+offset_right = 1920.0
+offset_bottom = 1080.0
+
+[node name="Line" type="Label" parent="Stage"]
+unique_name_in_owner = true
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -440.0
+offset_top = -386.0
+offset_right = 440.0
+offset_bottom = -386.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "Mara: So, what now?"
+label_settings = SubResource("LabelSettings_line")
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Options" type="Control" parent="Stage"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = SubResource("Theme_options")
+
+[node name="Wheel" type="Control" parent="Stage/Options"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -550.0
+offset_top = -360.0
+offset_right = 550.0
+offset_bottom = -40.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+script = ExtResource("4_view")
+normal_fill = Color(0.509804, 0.568627, 0.635294, 0.54902)
+hover_fill = Color(1, 0.541176, 0.121569, 0.85098)
+disabled_fill = Color(0.509804, 0.568627, 0.635294, 0.2)
+normal_text = Color(0.988235, 0.992157, 0.996078, 1)
+hover_text = Color(1, 0.541176, 0.121569, 1)
+hub_color = Color(0.027451, 0.0352941, 0.0470588, 1)
+rim_color = Color(0.509804, 0.568627, 0.635294, 0.54902)
+pointer_color = Color(1, 0.541176, 0.121569, 1)
+label_gap = 16.0
+
+[node name="OptionLabel1" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="OptionLabel2" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="OptionLabel3" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="OptionLabel4" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="OptionLabel5" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="OptionLabel6" type="Label" parent="Stage/Options/Wheel"]
+auto_translate_mode = 2
+layout_mode = 1
+grow_vertical = 2
+autowrap_mode = 3
+
+[node name="List" type="VBoxContainer" parent="Stage/Options"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -550.0
+offset_top = -40.0
+offset_right = 550.0
+offset_bottom = -40.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_constants/separation = 16
+
+[node name="OptionTemplate" type="Button" parent="Stage/Options/List"]
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_styles/focus = SubResource("StyleBoxEmpty_row_focus")
+theme_override_styles/normal = SubResource("StyleBoxFlat_row")
+
+[node name="Text" type="Label" parent="Stage/Options/List/OptionTemplate"]
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_top = 4.0
+offset_right = -12.0
+offset_bottom = -4.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "Tell me what happened."
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Back" type="Button" parent="Stage"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -56.0
+offset_right = 56.0
+offset_bottom = -24.0
+grow_vertical = 0
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("5_back")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Leave" type="Button" parent="Stage"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -56.0
+offset_top = -56.0
+offset_right = -24.0
+offset_bottom = -24.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("6_leave")
+icon_alignment = 1
+expand_icon = true

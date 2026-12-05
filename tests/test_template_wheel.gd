@@ -1,0 +1,618 @@
+extends SceneTree
+## The Dialogue Wheel dialogue template (addons/storyflow/ui/templates/dialogue_wheel/storyflow_dialogue_wheel.tscn)
+## against StoryFlow Editor's build sheet for it (docs/ui-parity/build-sheet-wheel-visual-novel.md in the editor's
+## repository). The scene's Stage is the 1920x1080 frame before the base sizes it, so the Godot editor shows the
+## template as it plays at 1080p. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity)
+## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own input: a click on
+## the stage twice, a click on the first option's segment twice, then Back. At each state every part shown sits where
+## the sheet's section 6 measured it, with the engine's Leave of ruling E7, every other part is absent and the labels
+## sit beside their segments (section 4.4). Then, with tests/template_test_stub.gd: the options' hit areas, one option,
+## seven and ten options in a list, keys past the count, the pointer following the highlight (section 4.6), the
+## colours the list shares with the ring (section 7, item 2) and story text shown as written and collapsed (E13).
+##
+## Run from the repository root:
+##   godot --headless --audio-driver Dummy --script res://tests/test_template_wheel.gd
+## Or: powershell -File tests/run_tests.ps1 -GodotExe <path-to-godot>
+
+const Component = preload("res://addons/storyflow/core/storyflow_component.gd")
+const Importer = preload("res://addons/storyflow/editor/storyflow_importer.gd")
+const Manager = preload("res://addons/storyflow/core/storyflow_manager.gd")
+const Stub = preload("res://tests/template_test_stub.gd")
+const WheelLayout = preload("res://addons/storyflow/ui/templates/shared/storyflow_wheel_layout.gd")
+const SCENE := "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_dialogue_wheel.tscn"
+const PARITY := "res://tests/fixtures/dialogue-log-v1/parity"
+
+## The parity story's lines, in the walk's order: narration, a speaker, three options, six options, the last line.
+const NARRATION := "b9568c11723c4fe883682894e51e5c40"
+const SPEAKER := "0dc413f68bdc4bc29f42dbce73719fdd"
+const OPTIONS_3 := "3b13255852244761b557e85c684c5198"
+const OPTIONS_6 := "82444aa3015e4e529f6e88441314c307"
+const LAST := "a39ca5eb08c94383b689b035e2a3eb7e"
+## A point of the 1920x1080 stage that holds nothing but the Stage itself.
+const EMPTY := Vector2(1500, 300)
+
+## The parts the parity contract measures for the Dialogue Wheel (tests/ui-parity/parity-contract.json in the editor's
+## repository).
+const PARTS := ["Line", "Wheel", "Option1", "Option2", "Option3", "Option4", "Option5", "Option6", "Back", "Leave"]
+## Boxes sized by their text, held to 4 px. Every other part is held to 2.
+const TEXT_SIZED := ["Line"]
+## The sheet's section 6 at 1920x1080, with Leave at [W - 56, 1024] (E7). An option's rect is its segment's box.
+const LINE := Rect2(520, 667, 880, 27)
+const WHEEL := Rect2(410, 720, 1100, 320)
+const BACK := Rect2(24, 1024, 32, 32)
+const LEAVE := Rect2(1864, 1024, 32, 32)
+const RIGHT_TOP := Rect2(994.188, 806.083, 104.159, 40.552)
+const RIGHT_MIDDLE := Rect2(1074.838, 847.991, 38.481, 63.552)
+const RIGHT_BOTTOM := Rect2(994.188, 901.216, 104.159, 52.701)
+const THREE := {"Wheel": WHEEL, "Option1": RIGHT_TOP, "Option2": RIGHT_MIDDLE, "Option3": RIGHT_BOTTOM}
+const SIX := {"Wheel": WHEEL, "Option1": RIGHT_TOP, "Option2": RIGHT_MIDDLE, "Option3": RIGHT_BOTTOM,
+	"Option4": Rect2(821.653, 806.083, 104.159, 40.552), "Option5": Rect2(806.681, 847.991, 38.481, 63.552),
+	"Option6": Rect2(821.653, 901.216, 104.159, 52.701)}
+## The space between a leader's end and its label (the Wheel's gap prop).
+const GAP := 16.0
+## The labels on the 1920 stage (section 4.4): a right label starts at x 1209.472 and a left one at the Wheel's left
+## edge, both 300.528 wide, centred on y 772.925, 880 or 987.075 by their slot's row.
+const RIGHT_LABEL_X := 1209.472
+const LABEL_WIDTH := 300.528
+const LABEL_Y := {"top": 772.925, "middle": 880.0, "bottom": 987.075}
+## The list of seven or more options (section 4.8): rows 40 tall and 16 apart, the column's bottom at y 1040, the
+## Line's bottom 26 above the list's top (the Column's gap of 16 and the Line's margin of 10).
+const ROW_HEIGHT := 40.0
+const ROW_GAP := 16.0
+const LIST_BOTTOM := 1040.0
+const LINE_ABOVE := 26.0
+
+var checks := 0
+var failures := 0
+var manager: Node
+var project
+var viewport: SubViewport
+var scene: PackedScene
+
+
+func _initialize() -> void:
+	await process_frame
+	scene = load(SCENE) as PackedScene
+	_check("the Dialogue Wheel scene loads", scene != null)
+	if scene:
+		_test_stage_design_rect()
+		manager = Manager.new()
+		manager.name = "StoryFlowRuntime"
+		root.add_child(manager)
+		project = Importer.new().import_project(PARITY, "user://template_wheel/parity")
+		manager.set_project(project)
+		viewport = SubViewport.new()
+		viewport.size = Vector2i(1920, 1080)
+		root.add_child(viewport)
+		await _test_parity_walk()
+		await _test_hit_areas()
+		await _test_one_option()
+		await _test_listed_options()
+		await _test_pointer()
+		await _test_pointer_turns_and_rests()
+		await _test_shared_colours()
+		await _test_story_text()
+		root.remove_child(viewport)
+		viewport.free()
+		await process_frame
+	print("Dialogue Wheel template: %d checks, %d failures" % [checks, failures])
+	quit(1 if failures else 0)
+
+
+func _check(label: String, ok: bool) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		printerr("FAIL: %s" % label)
+
+
+## Plays the parity story from its start in a new component inside the viewport, the Dialogue Wheel its UI.
+func _start() -> Node:
+	var component := Component.new()
+	component.trace_enabled = false
+	component.dialogue_ui_scene = scene
+	viewport.add_child(component)
+	component.start_dialogue_with_script(project.startup_script)
+	return component
+
+
+func _dispose(component: Node) -> void:
+	component.stop_dialogue()
+	viewport.remove_child(component)
+	component.free()
+	await process_frame
+
+
+## A Dialogue Wheel the stub drives, in the viewport, with a dialogue started. [param restyle], when given, is called
+## with the scene's root before it enters the tree, as a restyled .tscn would be.
+func _stubbed(restyle := Callable()) -> Array:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := scene.instantiate()
+	if restyle.is_valid():
+		restyle.call(ui)
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	return [stub, ui]
+
+
+func _free_stubbed(pair: Array) -> void:
+	for node in [pair[1], pair[0]]:
+		viewport.remove_child(node)
+		node.free()
+	await process_frame
+
+
+func _ui(component: Node) -> Node:
+	return component._dialogue_ui_instance
+
+
+func _node(component: Node) -> String:
+	var state = component.get_current_dialogue()
+	return state.node_id if state else ""
+
+
+## The part named [param part_name] under the template's Stage, or null: the first in tree order, so an OptionN is the
+## Wheel's segment.
+func _part(ui: Node, part_name: String) -> Control:
+	return ui.get_node("Stage").find_child(part_name, true, false) as Control
+
+
+## The row named [param row_name] of the list the template shows for seven options or more, or null.
+func _row(ui: Node, row_name: String) -> Control:
+	var list := _part(ui, "List")
+	return list.find_child(row_name, false, false) as Control if list else null
+
+
+## The text [param row] shows.
+func _row_text(row: Control) -> Label:
+	return row.find_child("*", true, false) as Label if row else null
+
+
+## Whether [param control] is drawn: visible in the tree and with an area, faded out neither by itself nor by
+## anything above it.
+func _shown(control: Control) -> bool:
+	if control == null or not control.is_visible_in_tree() or control.size.x <= 0.0 or control.size.y <= 0.0:
+		return false
+	if control.self_modulate.a <= 0.0:
+		return false
+	var item: CanvasItem = control
+	while item:
+		if item.modulate.a <= 0.0:
+			return false
+		item = item.get_parent() as CanvasItem
+	return true
+
+
+func _near(rect: Rect2, want: Rect2, tolerance: float) -> bool:
+	return absf(rect.position.x - want.position.x) <= tolerance and absf(rect.position.y - want.position.y) <= tolerance \
+		and absf(rect.size.x - want.size.x) <= tolerance and absf(rect.size.y - want.size.y) <= tolerance
+
+
+func _format(rect: Rect2) -> String:
+	return "[%s, %s, %s, %s]" % [snappedf(rect.position.x, 0.01), snappedf(rect.position.y, 0.01), snappedf(rect.size.x, 0.01), snappedf(rect.size.y, 0.01)]
+
+
+## Every part [param want] names is shown where it says, within 2 px or 4 px for a text-sized box. Every other part
+## the contract measures is absent.
+func _check_parts(ui: Node, state: String, want: Dictionary) -> void:
+	for part_name in PARTS:
+		var control := _part(ui, part_name)
+		if want.has(part_name):
+			var tolerance := 4.0 if part_name in TEXT_SIZED else 2.0
+			var rect := control.get_global_rect() if control else Rect2()
+			_check("%s: %s at %s within %d px (got %s)" % [state, part_name, _format(want[part_name]), tolerance, _format(rect)],
+				_shown(control) and _near(rect, want[part_name], tolerance))
+		else:
+			_check("%s: %s is absent" % [state, part_name], not _shown(control))
+
+
+## The labels read [param texts], each beside its option's slot as section 4.4 places it: a right label left aligned
+## from x 1209.472, a left one right aligned up to x 710.528, centred on its row's y. Labels past the options are absent.
+func _check_labels(ui: Node, state: String, texts: Array) -> void:
+	var slots: Array = WheelLayout.slots(texts.size())
+	for i in 6:
+		var label := _part(ui, "OptionLabel%d" % (i + 1)) as Label
+		if i >= texts.size():
+			_check("%s: OptionLabel%d is absent" % [state, i + 1], not _shown(label))
+			continue
+		var slot: String = slots[i]
+		var right := slot.begins_with("right-")
+		var x := RIGHT_LABEL_X if right else WHEEL.position.x
+		var y: float = LABEL_Y[slot.get_slice("-", 1)]
+		var rect := label.get_global_rect() if label else Rect2()
+		_check("%s: OptionLabel%d reads \"%s\", %s aligned from x %s, %s wide and centred on y %s (got \"%s\" at %s)" % [state,
+			i + 1, texts[i], "left" if right else "right", x, LABEL_WIDTH, y, label.text if label else "", _format(rect)],
+			_shown(label) and label.text == texts[i]
+			and label.horizontal_alignment == (HORIZONTAL_ALIGNMENT_LEFT if right else HORIZONTAL_ALIGNMENT_RIGHT)
+			and absf(rect.position.x - x) <= 2.0 and absf(rect.size.x - LABEL_WIDTH) <= 2.0 and absf(rect.get_center().y - y) <= 2.0)
+
+
+func _with(parts: Dictionary, more: Dictionary) -> Dictionary:
+	var all := parts.duplicate()
+	all.merge(more)
+	return all
+
+
+## Waits for the template's fades, its pointer and its deferred redraws to finish, then one frame more for the
+## containers to sort.
+func _settle(ui: Node) -> void:
+	for i in 600:
+		await process_frame
+		if not is_instance_valid(ui) or ui.is_settled():
+			await process_frame
+			return
+	_check("the template settles", false)
+
+
+## A point on the 1920 stage inside [param slot]'s segment: halfway along the spoke through its middle, from the
+## inner arc to the outer one.
+func _inside(slot: String) -> Vector2:
+	var part: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP).slots[slot]
+	var points: PackedVector2Array = part.points
+	var spoke := points.size() >> 2
+	return WHEEL.position + part.box.position + (points[spoke] + points[points.size() - 1 - spoke]) / 2.0
+
+
+func _key(keycode: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = keycode
+		event.physical_keycode = keycode
+		event.pressed = down
+		viewport.push_input(event)
+
+
+func _move(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.global_position = at
+	viewport.push_input(event)
+
+
+func _click(at: Vector2) -> void:
+	_move(at)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = at
+		event.global_position = at
+		event.pressed = down
+		viewport.push_input(event)
+
+
+func _center(control: Control) -> Vector2:
+	return control.get_global_rect().get_center()
+
+
+## The fill [param row] draws now: the box of its draw mode, as a Button picks it.
+func _fill(row: Control) -> Color:
+	var button := row as Button
+	if button == null:
+		return Color.TRANSPARENT
+	var box := button.get_theme_stylebox(["normal", "pressed", "hover", "disabled", "hover_pressed"][button.get_draw_mode()]) as StyleBoxFlat
+	return box.bg_color if box else Color.TRANSPARENT
+
+
+## The colour [param label] draws its text in.
+func _ink(label: Label) -> Color:
+	return label.get_theme_color("font_color") if label else Color.TRANSPARENT
+
+
+## The Stage as the scene holds it, instantiated and in no tree, so before the base sizes it: the 1080p frame at
+## the origin, which is what the Godot editor shows.
+func _test_stage_design_rect() -> void:
+	var ui := scene.instantiate()
+	var stage := ui.get_node_or_null(^"Stage") as Control
+	var rect := Rect2(stage.position, stage.size) if stage else Rect2()
+	_check("the scene's Stage is 1920x1080 at (0, 0) before the base sizes it (got %s)" % _format(rect),
+		stage != null and rect == Rect2(0, 0, 1920, 1080))
+	ui.free()
+
+
+## The parity contract's walk with the parts at each state, each step taken through the template's own input: a click
+## on the stage goes on (E11), a click inside a segment chooses its option and a click on Back goes back.
+func _test_parity_walk() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	var line := _part(ui, "Line") as Label
+	_check("the Line is a Label", line != null)
+	if line == null:
+		await _dispose(component)
+		return
+	var wheel = _part(ui, "Wheel")
+	var plain := {"Line": LINE, "Leave": LEAVE}
+	var chosen := {"Line": LINE, "Back": BACK, "Leave": LEAVE}
+	await _settle(ui)
+	_check("the walk starts on the narration", _node(component) == NARRATION)
+	_check_parts(ui, "narration", plain)
+	_check("narration: the Line reads the line alone", line.text == "The rain had not stopped since morning.")
+
+	_click(EMPTY)
+	_check("a click on the stage goes on (E11)", _node(component) == SPEAKER)
+	await _settle(ui)
+	_check_parts(ui, "speaker", _with(plain, {"Back": BACK}))
+	_check("speaker: the Line reads Speaker: line", line.text == "Mara: You came back. I was starting to think you wouldn't.")
+
+	_click(EMPTY)
+	_check("a click on the stage goes on to the three options", _node(component) == OPTIONS_3)
+	await _settle(ui)
+	_check_parts(ui, "options-3", _with(THREE, chosen))
+	_check("options-3: the Line reads Mara's question", line.text == "Mara: So, what now?")
+	_check_labels(ui, "options-3", ["Tell me what happened.", "I brought what you asked for.", "We should leave before dark."])
+	_check("options-3: nothing is lit and the pointer rests in the hub (section 7, item 3)",
+		not (wheel._is_lit(0) or wheel._is_lit(1) or wheel._is_lit(2)) and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	_click(EMPTY)
+	_check("a click on the stage does not go on from a line with options", _node(component) == OPTIONS_3)
+
+	_click(_inside("right-top"))
+	_check("a click inside Option1's segment chooses it", _node(component) == OPTIONS_6)
+	await _settle(ui)
+	_check_parts(ui, "options-6", _with(SIX, chosen))
+	_check("options-6: the Line reads Mara's warning", line.text == "Mara: Then choose carefully.")
+	_check_labels(ui, "options-6", ["Stay here.", "Head for the river.", "Ask about the letter.", "Check the door.", "Wait for Ren.", "Say nothing."])
+
+	_click(_inside("right-top"))
+	_check("a click inside Option1's segment chooses again", _node(component) == LAST)
+	await _settle(ui)
+	_check_parts(ui, "log", _with(plain, {"Back": BACK}))
+	_check("log: the Line reads Ren's line", line.text == "Ren: Whatever you decide, decide it now.")
+
+	_click(_center(_part(ui, "Back")))
+	_check("a click on Back goes back to the six options", _node(component) == OPTIONS_6)
+	await _settle(ui)
+	_check_parts(ui, "back", _with(SIX, chosen))
+	_check("back: the Line reads Mara's warning again", line.text == "Mara: Then choose carefully.")
+
+	_click(_center(_part(ui, "Leave")))
+	_check("a click on Leave ends the dialogue", not component.is_dialogue_active())
+	await _dispose(component)
+
+
+## Section 4.4's input: an option takes the mouse on its segment's polygon and on its label's box, while the rest of
+## its segment's box, like the rest of the Wheel, lets the mouse through to the stage.
+func _test_hit_areas() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Well?", ["Yes.", "Maybe.", "No."]))
+	await _settle(ui)
+	var second := _part(ui, "Option2")
+	_move(_inside("right-middle"))
+	_check("a point inside segment 2's polygon picks Option2", second != null and viewport.gui_get_hovered_control() == second)
+	var part: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP).slots["right-middle"]
+	var corner: Vector2 = Vector2(part.box.end.x, part.box.position.y) + Vector2(-2, 2)
+	_check("(the point near the top right corner of segment 2's box lies outside its polygon)",
+		not Geometry2D.is_point_in_polygon(corner - part.box.position, part.points))
+	_move(WHEEL.position + corner)
+	_check("a point in segment 2's box outside its polygon picks no option", viewport.gui_get_hovered_control() == ui.get_node("Stage"))
+	_click(WHEEL.position + corner)
+	_check("and a click there chooses nothing", stub.calls.is_empty())
+	var label := _part(ui, "OptionLabel2")
+	_move(_center(label))
+	_check("a point on Option2's label picks Option2", viewport.gui_get_hovered_control() == second)
+	var right_end := label.get_global_rect().end - Vector2(2, 2)
+	_move(right_end)
+	_check("so does a point at the far end of the label's box, past its text", viewport.gui_get_hovered_control() == second)
+	_click(_center(label))
+	_check("and a click on the label chooses its option", stub.calls == [["choose", "option-2"]])
+	await _free_stubbed(pair)
+
+
+## One option takes the right-middle slot (section 4.1), and the keys reach only it.
+func _test_one_option() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Ready?", ["Go."]))
+	await _settle(ui)
+	_check_parts(ui, "one option", {"Line": LINE, "Wheel": WHEEL, "Option1": RIGHT_MIDDLE, "Leave": LEAVE})
+	_check_labels(ui, "one option", ["Go."])
+	_key(KEY_2)
+	_check("2 does nothing with one option", stub.calls.is_empty())
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	_key(KEY_UP)
+	_key(KEY_ENTER)
+	_check("Up and Down stay on the one option, which Enter chooses", stub.calls == [["choose", "option-1"]])
+	await _free_stubbed(pair)
+
+
+## Seven or more options list in place of the ring (section 4.8): rows Option1 to OptionN under the list, 1100 wide,
+## the column's bottom at 1040 and the Line rising with it, the Wheel absent. Number keys past the count do nothing,
+## the keys reach the last option and three options bring the ring back with the Line in its place.
+func _test_listed_options() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	for count in [7, 10]:
+		var texts := []
+		for i in count:
+			texts.append("Listed option %d." % (i + 1))
+		stub.show_line(Stub.line("So many roads.", texts))
+		await _settle(ui)
+		var top: float = LIST_BOTTOM - count * ROW_HEIGHT - (count - 1) * ROW_GAP
+		_check("%d options: the Wheel is absent" % count, not _shown(_part(ui, "Wheel")))
+		for i in 6:
+			_check("%d options: the Wheel's Option%d is absent" % [count, i + 1], not _shown(_part(ui, "Option%d" % (i + 1))))
+		for i in count:
+			var row := _row(ui, "Option%d" % (i + 1))
+			var want := Rect2(WHEEL.position.x, top + i * (ROW_HEIGHT + ROW_GAP), WHEEL.size.x, ROW_HEIGHT)
+			var rect := row.get_global_rect() if row else Rect2()
+			_check("%d options: row Option%d reads its option at %s (got %s)" % [count, i + 1, _format(want), _format(rect)],
+				row is Button and _shown(row) and _near(rect, want, 2.0) and _row_text(row).text == texts[i])
+		_check("%d options: no row past the options" % count, _row(ui, "Option%d" % (count + 1)) == null)
+		var line := _part(ui, "Line").get_global_rect()
+		_check("%d options: the Line rises with the list, its bottom 26 above the list's top at %s (got %s)" % [count, top, _format(line)],
+			absf(line.end.y - (top - LINE_ABOVE)) <= 2.0 and absf(line.position.x - LINE.position.x) <= 2.0 and absf(line.size.x - LINE.size.x) <= 2.0)
+
+	_key(KEY_9)
+	_check("9 chooses the ninth of ten options", stub.calls == [["choose", "option-9"]])
+	_key(KEY_UP)
+	_key(KEY_ENTER)
+	_check("Up from no highlight takes the tenth, which Enter chooses", stub.calls.back() == ["choose", "option-10"])
+
+	var seven := []
+	for i in 7:
+		seven.append("Road %d." % (i + 1))
+	stub.show_line(Stub.line("Fewer roads.", seven))
+	await _settle(ui)
+	stub.calls.clear()
+	_key(KEY_8)
+	_key(KEY_9)
+	_check("8 and 9 do nothing with seven options", stub.calls.is_empty())
+	_key(KEY_7)
+	_check("7 chooses the seventh", stub.calls == [["choose", "option-7"]])
+	_click(_center(_row(ui, "Option3")))
+	_check("a click on a row chooses its option", stub.calls.back() == ["choose", "option-3"])
+
+	stub.show_line(Stub.line("Back to three.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_check_parts(ui, "three after seven", _with(THREE, {"Line": LINE, "Leave": LEAVE}))
+	_check("three after seven: the list has no rows", _row(ui, "Option1") == null)
+	stub.calls.clear()
+	_key(KEY_7)
+	_check("7 does nothing with three options", stub.calls.is_empty())
+	await _free_stubbed(pair)
+
+
+## Section 4.6 with E8: the pointer follows the highlight. A new wheel rests in the hub at angle 0; highlighting
+## Option3 turns it out to right-bottom and lights that option's segment and label; a new line's wheel rests again.
+func _test_pointer() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	var labels := [_part(ui, "OptionLabel1") as Label, _part(ui, "OptionLabel2") as Label, _part(ui, "OptionLabel3") as Label]
+	_check("a new wheel's pointer rests in the hub at angle 0", wheel._angle == 0.0 and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	_check("and its labels wear the normal text colour", labels.all(func(label): return _ink(label) == wheel.normal_text))
+	for i in 3:
+		_key(KEY_DOWN)
+	await _settle(ui)
+	_check("highlighting Option3 turns the pointer out to right-bottom (got %s at %s)" % [wheel._angle, wheel._arrow],
+		is_equal_approx(wheel._angle, WheelLayout.slot_angle("right-bottom")) and wheel._arrow == 1.0 and wheel._circle == 1.0)
+	_check("and lights Option3 alone", wheel._is_lit(2) and not wheel._is_lit(0) and not wheel._is_lit(1))
+	_check("its label in the hover text colour, the others in the normal one",
+		_ink(labels[2]) == wheel.hover_text and _ink(labels[0]) == wheel.normal_text and _ink(labels[1]) == wheel.normal_text)
+	stub.show_line(Stub.line("Pick again.", ["D.", "E.", "F."]))
+	_check("a new line's wheel rests in the hub at angle 0 at once",
+		wheel._angle == 0.0 and wheel._arrow == 0.0 and wheel._circle == 0.0 and not wheel._is_lit(2))
+	await _settle(ui)
+	_check("and its labels wear the normal text colour", labels.all(func(label): return _ink(label) == wheel.normal_text))
+	await _free_stubbed(pair)
+
+
+## Section 4.6's motion. Out already, the pointer turns the short way round, a half turn going negative and the angle
+## never wrapped. When the highlight hover gave goes, it stays out for REST_DELAY_MS, then slides home at its angle.
+## From rest onto another angle it faces the option at once, with no sweep, then slides out.
+func _test_pointer_turns_and_rests() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Choose.", ["A.", "B.", "C.", "D.", "E.", "F."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	for i in 3:
+		_key(KEY_DOWN)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	await _settle(ui)
+	_check("from right-bottom to left-top the pointer turns half a turn the negative way, to -130 (got %s)" % wheel._angle,
+		is_equal_approx(wheel._angle, WheelLayout.pointer_turn(WheelLayout.slot_angle("right-bottom"), WheelLayout.slot_angle("left-top")))
+		and is_equal_approx(wheel._angle, -130.0))
+	_move(_inside("right-top"))
+	await _settle(ui)
+	_check("hovering Option1 turns the pointer the short way to -50 (got %s)" % wheel._angle, is_equal_approx(wheel._angle, -50.0) and wheel._arrow == 1.0)
+	_move(EMPTY)
+	_check("when the hover goes the pointer stays out a moment", wheel._arrow == 1.0 and not ui.is_settled())
+	await _settle(ui)
+	_check("then slides home at its angle while the circle comes back (got %s at %s)" % [wheel._angle, wheel._arrow],
+		is_equal_approx(wheel._angle, -50.0) and wheel._arrow == 0.0 and wheel._circle == 0.0)
+	_move(_inside("right-bottom"))
+	_check("from rest it faces Option3 at once, with no sweep (got %s at %s)" % [wheel._angle, wheel._arrow],
+		is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 0.0)
+	await _settle(ui)
+	_check("then slides out to it", is_equal_approx(wheel._angle, 50.0) and wheel._arrow == 1.0 and wheel._circle == 1.0)
+	await _free_stubbed(pair)
+
+
+## Section 7, item 2: the list wears the Wheel's colours, so one value restyles the ring and the list. With the Wheel's
+## hover fill and hover text restyled, a list row's normal look is the Wheel's normal fill and text, and its highlight
+## and hover wear the restyled ones, as the ring's labels do.
+func _test_shared_colours() -> void:
+	var hover_fill := Color("#2080ffcc")
+	var hover_text := Color("#40ff40")
+	var restyle := func(root_node: Node):
+		var wheel = root_node.get_node("Stage").find_child("Wheel", true, false)
+		wheel.hover_fill = hover_fill
+		wheel.hover_text = hover_text
+	var pair := _stubbed(restyle)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	var wheel = _part(ui, "Wheel")
+	_move(EMPTY)
+	var texts := []
+	for i in 7:
+		texts.append("Path %d." % (i + 1))
+	stub.show_line(Stub.line("Which path?", texts))
+	await _settle(ui)
+	var rows := [_row(ui, "Option1"), _row(ui, "Option2"), _row(ui, "Option3")]
+	_check("the rows wear the Wheel's normal fill and text",
+		rows.all(func(row): return _fill(row) == wheel.normal_fill and _ink(_row_text(row)) == wheel.normal_text))
+	_key(KEY_DOWN)
+	_check("the highlighted row wears the Wheel's hover fill and text", _fill(rows[0]) == hover_fill and _ink(_row_text(rows[0])) == hover_text
+		and _fill(rows[1]) == wheel.normal_fill and _ink(_row_text(rows[1])) == wheel.normal_text)
+	_move(_center(rows[2]))
+	await process_frame
+	_check("the hovered row wears them too", _fill(rows[2]) == hover_fill and _ink(_row_text(rows[2])) == hover_text)
+	_move(EMPTY)
+	await process_frame
+	stub.show_line(Stub.line("Which way?", ["Left.", "Right."]))
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_check("and so does the ring's highlighted label", _ink(_part(ui, "OptionLabel1") as Label) == hover_text)
+	await _free_stubbed(pair)
+
+
+## E13: story text shows exactly as written on the Line, a label and a row, even where a game's own translation
+## catalog holds the same keys, and the Line and the labels collapse runs of white space to one space.
+func _test_story_text() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	var markup := "[b]x[/b] {y} [url=a]b[/url]"
+	var reply := "[i]Yes.[/i] {0}"
+	var catalog := Translation.new()
+	catalog.locale = TranslationServer.get_locale()
+	catalog.add_message(markup, "Translated.")
+	catalog.add_message(reply, "Translated.")
+	TranslationServer.add_translation(catalog)
+	stub.show_line(Stub.line(markup, [reply]))
+	await _settle(ui)
+	var line := _part(ui, "Line") as Label
+	var label := _part(ui, "OptionLabel1") as Label
+	_check("a line that looks like markup shows exactly its characters", line.text == markup and line.get_total_character_count() == markup.length())
+	_check("so does an option's label", label.text == reply and label.get_total_character_count() == reply.length())
+	var replies := []
+	for i in 7:
+		replies.append(reply)
+	stub.show_line(Stub.line(markup, replies))
+	await _settle(ui)
+	var row := _row_text(_row(ui, "Option1"))
+	_check("and a row of the list", row != null and row.text == reply and row.get_total_character_count() == reply.length())
+	TranslationServer.remove_translation(catalog)
+
+	stub.show_line(Stub.line("  One\n\ntwo   three\t\tfour \r\n", ["Go\n  on. "], "Mara"))
+	await _settle(ui)
+	_check("line breaks and runs of white space collapse to single spaces", line.text == "Mara: One two three four" and line.get_line_count() == 1)
+	_check("in an option's label too", label.text == "Go on." and label.get_line_count() == 1)
+	await _free_stubbed(pair)
