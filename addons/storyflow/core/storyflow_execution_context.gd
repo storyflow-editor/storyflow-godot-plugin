@@ -34,6 +34,9 @@ var is_waiting_for_input: bool = false
 var is_executing: bool = false
 var is_paused: bool = false
 var entering_dialogue_via_edge: bool = false
+## Set by a Set node with no output that walks back to the line its exec input comes from, as StoryFlow Editor's
+## runtime walks back: the dialogue log enters that line again while it follows none. The line clears it.
+var returning_to_line_by_set: bool = false
 
 ## Tracks node we came from (for Set* return-to-dialogue)
 var previous_node_id: String = ""
@@ -315,6 +318,7 @@ func reset() -> void:
 	is_executing = false
 	is_paused = false
 	entering_dialogue_via_edge = false
+	returning_to_line_by_set = false
 	previous_node_id = ""
 	previous_node_type = StoryFlowTypes.NodeType.UNKNOWN
 	call_stack.clear()

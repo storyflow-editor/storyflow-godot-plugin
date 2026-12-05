@@ -3,9 +3,10 @@ extends SceneTree
 ## (tests/fixtures/dialogue-log-v1/): each case's export is imported and its ops replayed with
 ## select_option, advance_dialogue and go_back; get_dialogue_log() must equal the recorded log
 ## after the start and after every op, seq included. Then what the traces leave out: the log a
-## dialogue_updated listener reads, an advance that comes back to its line, a refused Back, the log
-## after the end and at the next start, a line that follows its variable, a text block with no
-## authored text and the 200-entry cap.
+## dialogue_updated listener reads, an advance that comes back to its line, choices into nodes at
+## which StoryFlow Editor's runtime ends its walk, a refused Back, the log after the end and at the
+## next start, a line that follows its variable, a text block with no authored text and the
+## 200-entry cap.
 ##
 ## Run from the repository root:
 ##   godot --headless --script res://tests/test_dialogue_log.gd
@@ -53,6 +54,7 @@ func _initialize() -> void:
 		_replay(case_name, traces.get(case_name, []))
 	_test_updated_listener_reads_the_new_line()
 	_test_advance_comes_back_to_its_line()
+	_test_walk_back_without_entering()
 	_test_refused_back()
 	_test_end_and_next_start()
 	_test_live_entry_follows_its_variable()
@@ -134,17 +136,52 @@ func _test_updated_listener_reads_the_new_line() -> void:
 	_dispose(component)
 
 ## An advance takes the header's wire off the line. When it leads to a Set node with no output, the story comes
-## back to the line, and the log enters it again, as a choice's does in the set-return case.
+## back to the line, and the log enters it again, as a choice's does in the set-return case. The wire goes into the
+## Set node's exec input, target-setX-0, as StoryFlow Editor exports it.
 func _test_advance_comes_back_to_its_line() -> void:
 	var project = _project("back-trim")
 	var set_x := Graph.node("setX", Types.NodeType.SET_BOOL, "setBool", {"variable": "x", "value": Value.from_bool(true)})
 	project.scripts = {"advance": Graph.build("advance", {"0": Graph.start(), "A": Graph.dialogue("A"), "setX": set_x},
-		[Graph.exec("0", "A"), Graph.exec("A", "setX")], {"x": Graph.scalar_var("x", "X", Types.VariableType.BOOLEAN, Value.from_bool(false))})}
+		[Graph.exec("0", "A"), Graph.edge("A", "source-A-", "setX", "target-setX-0")],
+		{"x": Graph.scalar_var("x", "X", Types.VariableType.BOOLEAN, Value.from_bool(false))})}
 	project.startup_script = "advance"
 	var component = _start(project)
 	component.advance_dialogue()
 	_check_same("an advance that comes back to its line adds the line again", component.get_dialogue_log(), [_line(1, "A", "A"), _line(2, "A", "A")])
 	_dispose(component)
+
+## A choice into Play Audio, Set Background Image, an array or a map entry node with nothing after it comes back to
+## the line here, as one into a Set node does, while StoryFlow Editor's runtime ends the walk there. Either way the
+## log keeps the line and the reply alone and changes once, for the reply (E21). So it does after a choice into a Set
+## node whose exec input comes from another node than the line, where StoryFlow Editor ends the walk too.
+func _test_walk_back_without_entering() -> void:
+	var set_x := Graph.node("end", Types.NodeType.SET_BOOL, "setBool", {"variable": "x", "value": Value.from_bool(true)})
+	var ends := {
+		"Play Audio": Graph.node("end", Types.NodeType.PLAY_AUDIO, "playAudio", {}),
+		"Set Background Image": Graph.node("end", Types.NodeType.SET_BACKGROUND_IMAGE, "setBackgroundImage", {}),
+		"Clear Bool Array": Graph.node("end", Types.NodeType.CLEAR_BOOL_ARRAY, "clearBoolArray", {}),
+		"Clear Map": Graph.node("end", Types.NodeType.CLEAR_MAP, "clearMap", {}),
+		"a Set Bool whose exec input comes from a Branch first": set_x,
+	}
+	for what in ends:
+		var nodes := {"0": Graph.start(), "A": Graph.dialogue("A", [{"id": "go", "text": "Go"}]), "end": ends[what]}
+		var edges := [Graph.exec("0", "A"), Graph.edge("A", "source-A-go", "end", "target-end-0")]
+		if ends[what] == set_x:
+			nodes["B"] = Graph.node("B", Types.NodeType.BRANCH, "branch", {})
+			edges.push_front(Graph.edge("B", "source-B-true", "end", "target-end-0"))
+		var project = _project("back-trim")
+		project.scripts = {"ends": Graph.build("ends", nodes, edges, {"x": Graph.scalar_var("x", "X", Types.VariableType.BOOLEAN, Value.from_bool(false))})}
+		project.startup_script = "ends"
+		var component = _start(project)
+		var changes := [0]
+		component.dialogue_log_changed.connect(func(): changes[0] += 1)
+		component.select_option("go")
+		var state = component.get_current_dialogue()
+		_check("a choice into %s with nothing after it shows the line again" % what, state != null and state.node_id == "A")
+		_check_same("a choice into %s with nothing after it logs the line and the reply alone" % what, component.get_dialogue_log(),
+			[_line(1, "A", "A"), {"seq": 2, "kind": "reply", "text": "Go"}])
+		_check("a choice into %s with nothing after it changes the log once, for the reply" % what, changes[0] == 1)
+		_dispose(component)
 
 ## A Back that fails, before its commit or at it, leaves the log as it was and emits no change. So does one with no history.
 func _test_refused_back() -> void:

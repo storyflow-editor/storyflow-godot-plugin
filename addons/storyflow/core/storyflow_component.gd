@@ -2495,13 +2495,17 @@ func _handle_dialogue(node: Dictionary) -> void:
 	# Check if this is a fresh entry or returning from a Set* node
 	var is_fresh_entry := _context.entering_dialogue_via_edge
 	_context.entering_dialogue_via_edge = false
+	var by_set := _context.returning_to_line_by_set
+	_context.returning_to_line_by_set = false
 	if is_fresh_entry:
 		_dialogue_entry_serial += 1
 
-	# The log enters a fresh line, another line than the one on screen and any line while it follows none,
-	# such as the line a Set node with no output goes back to once the story left it.
+	# The log enters a fresh line and another line than the one on screen. A walk back to the line on screen enters
+	# it only from one of the Set nodes StoryFlow Editor walks back from, and only while the log follows no line, as
+	# when the story left the line for that Set node. Every other walk back shows the line again without entering it.
 	var on_screen := _context.current_dialogue_state
-	if is_fresh_entry or on_screen == null or on_screen.node_id != node.get("id", "") or _dialogue_log.mark().live == null:
+	if is_fresh_entry or on_screen == null or on_screen.node_id != node.get("id", "") \
+			or (by_set and _dialogue_log.mark().live == null):
 		_dialogue_log.enter()
 
 	# A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way
@@ -4470,6 +4474,17 @@ func _data_asset_trace_value(value: StoryFlowVariant, data: Dictionary) -> Strin
 # Set Node End Handling (special no-outgoing-edge behavior)
 # =============================================================================
 
+## The Set nodes StoryFlow Editor's runtime walks back from when nothing follows them, to the line their exec input
+## comes from. Play Audio, Set Background Image and the array and map entry nodes end its walk there instead.
+const SET_NODES_BACK_TO_THE_LINE := [
+	StoryFlowTypes.NodeType.SET_BOOL, StoryFlowTypes.NodeType.SET_INT, StoryFlowTypes.NodeType.SET_FLOAT,
+	StoryFlowTypes.NodeType.SET_STRING, StoryFlowTypes.NodeType.SET_ENUM, StoryFlowTypes.NodeType.SET_IMAGE,
+	StoryFlowTypes.NodeType.SET_CHARACTER, StoryFlowTypes.NodeType.SET_DATA, StoryFlowTypes.NodeType.SET_AUDIO,
+	StoryFlowTypes.NodeType.SET_MAP, StoryFlowTypes.NodeType.SET_CHARACTER_VAR,
+	StoryFlowTypes.NodeType.SET_DATA_ASSET_VARIABLE,
+]
+
+
 func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 	# Check if there's an outgoing edge
 	var out_edge: Dictionary = _context.current_script.find_connection_by_source_handle(source_handle)
@@ -4495,6 +4510,10 @@ func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 			var source_id: String = conn.get("source", "")
 			var source_node: Dictionary = _context.current_script.get_node(source_id)
 			if not source_node.is_empty() and source_node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+				# StoryFlow Editor's runtime walks back only from these Set nodes, to the line their exec input
+				# comes from, and its log may enter that line again (see _handle_dialogue).
+				_context.returning_to_line_by_set = node.get("type", -1) in SET_NODES_BACK_TO_THE_LINE \
+					and _context.current_script.find_input_edge(node.get("id", ""), "0").get("source", "") == source_id
 				_process_node(source_node)
 				return
 
