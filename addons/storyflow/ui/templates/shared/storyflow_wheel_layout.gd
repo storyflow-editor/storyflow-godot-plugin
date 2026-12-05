@@ -120,11 +120,13 @@ static func geometry(width: float, height: float, gap: float) -> Dictionary:
 		var bend := [cx + side * (1.0 + lead.REACH) * outer, label_y]
 		var end := [bend[0] + side * lead.TAIL * outer, label_y]
 		var edge: float = end[0] + side * gap
+		# Written by key: a property-style write adds a StringName key on Godot 4.6 (a String on 4.3), and the
+		# layout's keys are Strings, as the golden's are.
 		if side > 0.0:
-			part.label = {"x": _px3(edge), "y": label_y, "width": _px3(maxf(0.0, width - edge)), "align": "left"}
+			part["label"] = {"x": _px3(edge), "y": label_y, "width": _px3(maxf(0.0, width - edge)), "align": "left"}
 		else:
-			part.label = {"x": 0.0, "y": label_y, "width": _px3(maxf(0.0, edge)), "align": "right"}
-		part.leader = _leader(start, bend, end, side)
+			part["label"] = {"x": 0.0, "y": label_y, "width": _px3(maxf(0.0, edge)), "align": "right"}
+		part["leader"] = _leader(start, bend, end, side)
 		parts[slot] = part
 	return {
 		"cx": _px3(cx), "cy": _px3(cy), "hy": _px3(hy), "outer": _px3(outer), "inner": _px3(inner),

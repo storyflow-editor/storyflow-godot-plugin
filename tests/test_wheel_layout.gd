@@ -97,9 +97,10 @@ func _test_case(wheel_case: Dictionary) -> void:
 	var expected: Dictionary = wheel_case.duplicate(true)
 	expected.erase("size")
 	expected.erase("gap")
-	# The runtime writes the arrow's slide as a percent of its box (translateX); pointer_out gives px.
+	# The runtime writes the arrow's slide as a percent of its box (translateX); pointer_out gives px. Written by
+	# key, so the key is a String on Godot 4.6 too.
 	var pointer: Dictionary = expected.pointer
-	pointer.out = pointer.outPercent / 100.0 * pointer.box[2]
+	pointer["out"] = pointer.outPercent / 100.0 * pointer.box[2]
 	pointer.erase("outPercent")
 	_compare(label, actual, expected)
 
