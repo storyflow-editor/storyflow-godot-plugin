@@ -9,9 +9,11 @@ extends Control
 ## the viewport's shape makes it. The base owns its anchors, position, size and scale: it sizes it to
 ## the viewport's size over s and scales it by s, viewport height / [member reference_height], when
 ## ready and whenever the viewport's size changes. Each font in [member sharp_fonts] is then drawn at
-## the size it has on screen, while each line of the Stage's text keeps the height it has at oversampling 1,
-## one pixel to a design unit, so the layout in design units is the same at every scale. Text in a font of
-## fixed size takes the heights Godot gives it instead.
+## the size it has on screen, while the lines of text in the fonts and sizes on the Stage, when the scale
+## changes, keep the height they have at oversampling 1, one pixel to a design unit, so the layout in
+## design units is the same at every scale. A hidden Label, Button or RichTextLabel counts, so a template
+## keeps the texts it copies under the Stage. Text in an MSDF font or a font of fixed size takes the
+## heights Godot gives it instead.
 ##
 ## [b]Back and Leave.[/b] Buttons named Back and Leave, anywhere under the Stage. Back goes back a line
 ## and is hidden, keeping its space, while there is none to go back to. Leave and Escape end the dialogue.
