@@ -1,0 +1,32 @@
+{
+  "id": "dcae6447a998968815c3496ece2c0b53",
+  "startNode": "0",
+  "nodes": {
+    "0": {
+      "type": "start",
+      "id": "0"
+    },
+    "A": {
+      "type": "dialogue",
+      "id": "A",
+      "text": "A.text",
+      "choices": []
+    }
+  },
+  "connections": [
+    {
+      "id": "0--A-0",
+      "source": "0",
+      "target": "A",
+      "sourceHandle": "source-0-",
+      "targetHandle": "target-A-0"
+    }
+  ],
+  "variables": {},
+  "strings": {
+    "en": {
+      "A.text": "Gold: {gold}"
+    }
+  },
+  "assets": {}
+}

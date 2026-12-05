@@ -1,0 +1,20 @@
+{
+  "variables": {
+    "var_02129bb8": {
+      "id": "var_02129bb8",
+      "name": "X",
+      "type": "boolean",
+      "value": false
+    },
+    "var_57cec413": {
+      "id": "var_57cec413",
+      "name": "Y",
+      "type": "boolean",
+      "value": false
+    }
+  },
+  "strings": {
+    "en": {}
+  },
+  "assets": {}
+}

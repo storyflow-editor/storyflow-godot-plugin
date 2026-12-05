@@ -1,0 +1,224 @@
+{
+  "id": "271019f185f6a162e8162eb311b7368c",
+  "startNode": "0",
+  "nodes": {
+    "0": {
+      "type": "start",
+      "id": "0"
+    },
+    "b9568c11723c4fe883682894e51e5c40": {
+      "type": "dialogue",
+      "id": "b9568c11723c4fe883682894e51e5c40",
+      "title": "b9568c11723c4fe883682894e51e5c40.title",
+      "text": "b9568c11723c4fe883682894e51e5c40.text",
+      "choices": []
+    },
+    "0dc413f68bdc4bc29f42dbce73719fdd": {
+      "type": "dialogue",
+      "id": "0dc413f68bdc4bc29f42dbce73719fdd",
+      "title": "0dc413f68bdc4bc29f42dbce73719fdd.title",
+      "text": "0dc413f68bdc4bc29f42dbce73719fdd.text",
+      "choices": [],
+      "character": "mara.sfc",
+      "characterRefId": "da_577bd178e2304d99a2b3fc7e466d3b64"
+    },
+    "3b13255852244761b557e85c684c5198": {
+      "type": "dialogue",
+      "id": "3b13255852244761b557e85c684c5198",
+      "title": "3b13255852244761b557e85c684c5198.title",
+      "text": "3b13255852244761b557e85c684c5198.text",
+      "choices": [
+        {
+          "id": "0e5215878fba44f29565491596c84123",
+          "text": "0e5215878fba44f29565491596c84123"
+        },
+        {
+          "id": "df44da1d0267452798910fd41e2c6b92",
+          "text": "df44da1d0267452798910fd41e2c6b92"
+        },
+        {
+          "id": "31b82263077d4bd7b26fdc6021c51031",
+          "text": "31b82263077d4bd7b26fdc6021c51031"
+        }
+      ],
+      "character": "mara.sfc",
+      "characterRefId": "da_577bd178e2304d99a2b3fc7e466d3b64"
+    },
+    "82444aa3015e4e529f6e88441314c307": {
+      "type": "dialogue",
+      "id": "82444aa3015e4e529f6e88441314c307",
+      "title": "82444aa3015e4e529f6e88441314c307.title",
+      "text": "82444aa3015e4e529f6e88441314c307.text",
+      "choices": [
+        {
+          "id": "d2d6be3d94ff4bdda148c46ab2fdcc2f",
+          "text": "d2d6be3d94ff4bdda148c46ab2fdcc2f"
+        },
+        {
+          "id": "1084637ba13b410f8d3cab6403dfc8b9",
+          "text": "1084637ba13b410f8d3cab6403dfc8b9"
+        },
+        {
+          "id": "71bf727e9dc74747a43799da1c0c183a",
+          "text": "71bf727e9dc74747a43799da1c0c183a"
+        },
+        {
+          "id": "a38d689337c2436188d98b397aabeef0",
+          "text": "a38d689337c2436188d98b397aabeef0"
+        },
+        {
+          "id": "6f1ce058c99f45358085821841a5a770",
+          "text": "6f1ce058c99f45358085821841a5a770"
+        },
+        {
+          "id": "4d54de6371e5474aa54afd1ee4d004b6",
+          "text": "4d54de6371e5474aa54afd1ee4d004b6"
+        }
+      ],
+      "character": "mara.sfc",
+      "characterRefId": "da_577bd178e2304d99a2b3fc7e466d3b64"
+    },
+    "a39ca5eb08c94383b689b035e2a3eb7e": {
+      "type": "dialogue",
+      "id": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "title": "a39ca5eb08c94383b689b035e2a3eb7e.title",
+      "text": "a39ca5eb08c94383b689b035e2a3eb7e.text",
+      "choices": [],
+      "character": "ren.sfc",
+      "characterRefId": "da_8876824839da4d9f824ad8125de90c34"
+    },
+    "8693887590c946c59e5f3b76d500347e": {
+      "type": "setBackgroundImage",
+      "id": "8693887590c946c59e5f3b76d500347e"
+    },
+    "f03dfad3e7c84de78fd84884e03c9c00": {
+      "type": "end",
+      "id": "f03dfad3e7c84de78fd84884e03c9c00"
+    }
+  },
+  "connections": [
+    {
+      "id": "0268a189455247c2931c744fd9dc1d85",
+      "source": "0",
+      "target": "8693887590c946c59e5f3b76d500347e",
+      "sourceHandle": "source-0-",
+      "targetHandle": "target-8693887590c946c59e5f3b76d500347e-0"
+    },
+    {
+      "id": "63f34d7ea8174416b17c80a11ced03bb",
+      "source": "8693887590c946c59e5f3b76d500347e",
+      "target": "b9568c11723c4fe883682894e51e5c40",
+      "sourceHandle": "source-8693887590c946c59e5f3b76d500347e-output",
+      "targetHandle": "target-b9568c11723c4fe883682894e51e5c40-"
+    },
+    {
+      "id": "3cc2f913321d4e38b2e4e85cad7ec5a3",
+      "source": "b9568c11723c4fe883682894e51e5c40",
+      "target": "0dc413f68bdc4bc29f42dbce73719fdd",
+      "sourceHandle": "source-b9568c11723c4fe883682894e51e5c40-",
+      "targetHandle": "target-0dc413f68bdc4bc29f42dbce73719fdd-"
+    },
+    {
+      "id": "9fde423f6ad24f7a94ceb16608f4bf6e",
+      "source": "0dc413f68bdc4bc29f42dbce73719fdd",
+      "target": "3b13255852244761b557e85c684c5198",
+      "sourceHandle": "source-0dc413f68bdc4bc29f42dbce73719fdd-",
+      "targetHandle": "target-3b13255852244761b557e85c684c5198-"
+    },
+    {
+      "id": "58623d7cf7e142a385ae83a0c3b1f321",
+      "source": "3b13255852244761b557e85c684c5198",
+      "target": "82444aa3015e4e529f6e88441314c307",
+      "sourceHandle": "source-3b13255852244761b557e85c684c5198-0e5215878fba44f29565491596c84123",
+      "targetHandle": "target-82444aa3015e4e529f6e88441314c307-"
+    },
+    {
+      "id": "f2257f5ed810433c99989219ce389dd1",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-d2d6be3d94ff4bdda148c46ab2fdcc2f",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "258b0d56986544e1b97a896ae35d269f",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-1084637ba13b410f8d3cab6403dfc8b9",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "452c2582ba0f49dba22ba311563ce4d1",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-71bf727e9dc74747a43799da1c0c183a",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "94957cd05bfb40e880aa9a0d0d1638c6",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-a38d689337c2436188d98b397aabeef0",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "bec45f8dc38d416c86c0cc01943dd8c4",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-6f1ce058c99f45358085821841a5a770",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "5634e094d7c44807abe77d972f5aa680",
+      "source": "82444aa3015e4e529f6e88441314c307",
+      "target": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "sourceHandle": "source-82444aa3015e4e529f6e88441314c307-4d54de6371e5474aa54afd1ee4d004b6",
+      "targetHandle": "target-a39ca5eb08c94383b689b035e2a3eb7e-"
+    },
+    {
+      "id": "0aef09ba5d4549f0b6ed7fd440a6b9f4",
+      "source": "3b13255852244761b557e85c684c5198",
+      "target": "82444aa3015e4e529f6e88441314c307",
+      "sourceHandle": "source-3b13255852244761b557e85c684c5198-df44da1d0267452798910fd41e2c6b92",
+      "targetHandle": "target-82444aa3015e4e529f6e88441314c307-"
+    },
+    {
+      "id": "4a41398c45c4423286856bcdf7666b25",
+      "source": "3b13255852244761b557e85c684c5198",
+      "target": "82444aa3015e4e529f6e88441314c307",
+      "sourceHandle": "source-3b13255852244761b557e85c684c5198-31b82263077d4bd7b26fdc6021c51031",
+      "targetHandle": "target-82444aa3015e4e529f6e88441314c307-"
+    },
+    {
+      "id": "6bd345f5f1994d6caf7b4ef058b2c261",
+      "source": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "target": "f03dfad3e7c84de78fd84884e03c9c00",
+      "sourceHandle": "source-a39ca5eb08c94383b689b035e2a3eb7e-",
+      "targetHandle": "target-f03dfad3e7c84de78fd84884e03c9c00-"
+    }
+  ],
+  "variables": {},
+  "strings": {
+    "en": {
+      "b9568c11723c4fe883682894e51e5c40.title": "Dialogue",
+      "b9568c11723c4fe883682894e51e5c40.text": "The rain had not stopped since morning.",
+      "0dc413f68bdc4bc29f42dbce73719fdd.title": "Dialogue",
+      "0dc413f68bdc4bc29f42dbce73719fdd.text": "You came back. I was starting to think you wouldn't.",
+      "3b13255852244761b557e85c684c5198.title": "Dialogue",
+      "3b13255852244761b557e85c684c5198.text": "So, what now?",
+      "0e5215878fba44f29565491596c84123": "Tell me what happened.",
+      "df44da1d0267452798910fd41e2c6b92": "I brought what you asked for.",
+      "31b82263077d4bd7b26fdc6021c51031": "We should leave before dark.",
+      "82444aa3015e4e529f6e88441314c307.title": "Dialogue",
+      "82444aa3015e4e529f6e88441314c307.text": "Then choose carefully.",
+      "d2d6be3d94ff4bdda148c46ab2fdcc2f": "Stay here.",
+      "1084637ba13b410f8d3cab6403dfc8b9": "Head for the river.",
+      "71bf727e9dc74747a43799da1c0c183a": "Ask about the letter.",
+      "a38d689337c2436188d98b397aabeef0": "Check the door.",
+      "6f1ce058c99f45358085821841a5a770": "Wait for Ren.",
+      "4d54de6371e5474aa54afd1ee4d004b6": "Say nothing.",
+      "a39ca5eb08c94383b689b035e2a3eb7e.title": "Dialogue",
+      "a39ca5eb08c94383b689b035e2a3eb7e.text": "Whatever you decide, decide it now."
+    }
+  },
+  "assets": {}
+}

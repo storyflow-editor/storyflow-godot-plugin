@@ -1,0 +1,75 @@
+{
+  "id": "dcae6447a998968815c3496ece2c0b53",
+  "startNode": "0",
+  "nodes": {
+    "0": {
+      "type": "start",
+      "id": "0"
+    },
+    "A": {
+      "type": "dialogue",
+      "id": "A",
+      "text": "A.text",
+      "textBlocks": [
+        {
+          "id": "A-first",
+          "text": "A-first"
+        },
+        {
+          "id": "A-second",
+          "text": "A-second"
+        }
+      ],
+      "choices": []
+    },
+    "B": {
+      "type": "dialogue",
+      "id": "B",
+      "textBlocks": [
+        {
+          "id": "B-only",
+          "text": "B-only"
+        }
+      ],
+      "choices": []
+    },
+    "C": {
+      "type": "dialogue",
+      "id": "C",
+      "choices": []
+    }
+  },
+  "connections": [
+    {
+      "id": "0--A-0",
+      "source": "0",
+      "target": "A",
+      "sourceHandle": "source-0-",
+      "targetHandle": "target-A-0"
+    },
+    {
+      "id": "A--B-0",
+      "source": "A",
+      "target": "B",
+      "sourceHandle": "source-A-",
+      "targetHandle": "target-B-0"
+    },
+    {
+      "id": "B--C-0",
+      "source": "B",
+      "target": "C",
+      "sourceHandle": "source-B-",
+      "targetHandle": "target-C-0"
+    }
+  ],
+  "variables": {},
+  "strings": {
+    "en": {
+      "A.text": "A",
+      "A-first": "First block",
+      "A-second": "Second block",
+      "B-only": "Only block"
+    }
+  },
+  "assets": {}
+}

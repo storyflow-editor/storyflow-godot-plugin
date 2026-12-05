@@ -1,0 +1,14 @@
+{
+  "variables": {
+    "var_e07e81c2": {
+      "id": "var_e07e81c2",
+      "name": "gold",
+      "type": "integer",
+      "value": 5
+    }
+  },
+  "strings": {
+    "en": {}
+  },
+  "assets": {}
+}

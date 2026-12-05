@@ -1,0 +1,19 @@
+{
+  "characters": {
+    "ren.sfc": {
+      "name": "da_8876824839da4d9f824ad8125de90c34.cf_name",
+      "variables": {}
+    },
+    "mara.sfc": {
+      "name": "da_577bd178e2304d99a2b3fc7e466d3b64.cf_name",
+      "variables": {}
+    }
+  },
+  "strings": {
+    "en": {
+      "da_8876824839da4d9f824ad8125de90c34.cf_name": "Ren",
+      "da_577bd178e2304d99a2b3fc7e466d3b64.cf_name": "Mara"
+    }
+  },
+  "assets": {}
+}
