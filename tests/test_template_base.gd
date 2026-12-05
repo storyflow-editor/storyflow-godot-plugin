@@ -458,7 +458,7 @@ func _test_clicks() -> void:
 
 
 ## Ruling 3, while a line's options fade in: the keys, the wheel and a row taking the focus leave the options
-## and the highlight alone, hover still moves the highlight, and Back, Escape and Leave still act.
+## and the highlight alone, though hover still moves the highlight. Back, Escape and Leave still act.
 func _test_options_fade() -> void:
 	var component := _start()
 	var ui := _ui(component)
