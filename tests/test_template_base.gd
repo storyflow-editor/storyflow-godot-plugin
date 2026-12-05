@@ -3,8 +3,8 @@ extends SceneTree
 ## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
 ## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
 ## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
-## shapes, the line heights of text in the templates' fonts at each scale (on templates of text alone), Back and
-## Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
+## shapes, the line heights of text in the templates' fonts at each scale and in MSDF and fixed size copies of them
+## (on templates of text alone), Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
 ## while the options fade in, keys pressed or the wheel turned with Ctrl, Alt or Meta held, keys read by their
 ## label or their place and a second initialize. Then Leave, Back or a restart in the middle of a fade.
 ## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio
@@ -145,9 +145,11 @@ class TextTemplate extends "res://addons/storyflow/ui/templates/shared/storyflow
 	## The texts, in the order [method heights] measures them.
 	var texts: Array[Control] = []
 
-	func _init() -> void:
-		var regular := load(FONTS + "Rubik-Regular.ttf") as FontFile
-		var bold := load(FONTS + "Rubik-Bold.ttf") as FontFile
+	## In [param regular] and [param bold], or Rubik Regular and Bold as the templates ship them. The Button keeps the
+	## theme's font.
+	func _init(regular: FontFile = null, bold: FontFile = null) -> void:
+		regular = regular if regular else load(FONTS + "Rubik-Regular.ttf") as FontFile
+		bold = bold if bold else load(FONTS + "Rubik-Bold.ttf") as FontFile
 		theme = load("res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres")
 		set_anchors_preset(PRESET_FULL_RECT)
 		sharp_fonts.append(regular)
@@ -238,6 +240,7 @@ func _initialize() -> void:
 	_test_theme_and_assets()
 	await _test_scale()
 	await _test_line_heights()
+	await _test_msdf_and_fixed_size_fonts()
 	await _test_back_and_leave()
 	await _test_keys()
 	await _test_pointer_and_wheel()
@@ -484,6 +487,59 @@ func _test_line_heights() -> void:
 	viewport.remove_child(text)
 	text.free()
 	await process_frame
+
+
+## An MSDF font or a font of fixed size measures every size from one entry in the text server and scales it, so a
+## height set for one size would reach every other: the base leaves their heights as Godot gives them. An MSDF font's
+## never move with the oversampling, so its texts keep their 1080p heights at every scale anyway (Rubik imported as MSDF).
+func _test_msdf_and_fixed_size_fonts() -> void:
+	var regular := load(SHARED + "fonts/Rubik-Regular.ttf") as FontFile
+	var bold := load(SHARED + "fonts/Rubik-Bold.ttf") as FontFile
+	var msdf := TextTemplate.new(_imported(regular, "msdf"), _imported(bold, "msdf"))
+	viewport.add_child(msdf)
+	# No component shows the template, so the base hides it.
+	msdf.visible = true
+	await process_frame
+	await process_frame
+	var at_1080: Array = msdf.heights()
+	for shape in [Vector2i(1280, 720), Vector2i(2560, 1440), Vector2i(1024, 768)]:
+		viewport.size = shape
+		await process_frame
+		await process_frame
+		_check("at %dx%d every text in an MSDF font is as tall as at 1080 (got %s, %s at 1080)" % [shape.x, shape.y, msdf.heights(), at_1080], msdf.heights() == at_1080)
+	viewport.remove_child(msdf)
+	msdf.free()
+	viewport.size = Vector2i(1280, 720)
+	var fixed := TextTemplate.new(_imported(regular, "fixed"), _imported(bold, "fixed"))
+	viewport.add_child(fixed)
+	fixed.visible = true
+	await process_frame
+	await process_frame
+	var got := []
+	var own := []
+	for i in 2:
+		var godot := _imported([regular, bold][i], "fixed")
+		godot.oversampling = 2.0 / 3.0
+		for size in [16, 23, 27, 29]:
+			got.append(fixed.sharp_fonts[i].get_height(size))
+			own.append(godot.get_height(size))
+	_check("at 1280x720 a font of fixed size keeps the heights Godot gives it (got %s, Godot's %s)" % [got, own], got == own)
+	viewport.remove_child(fixed)
+	fixed.free()
+	viewport.size = Vector2i(1920, 1080)
+	await process_frame
+
+
+## [param font]'s data set up as a game's import dock could: "msdf", or "fixed" at size 23, scaled to other sizes.
+static func _imported(font: FontFile, kind: String) -> FontFile:
+	var copy := FontFile.new()
+	copy.data = font.data
+	if kind == "msdf":
+		copy.multichannel_signed_distance_field = true
+	else:
+		copy.fixed_size = 23
+		copy.fixed_size_scale_mode = TextServer.FIXED_SIZE_SCALE_ENABLED
+	return copy
 
 
 func _test_back_and_leave() -> void:
