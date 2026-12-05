@@ -86,8 +86,9 @@ signal error_occurred(message: String)
 signal background_image_changed(image_path: String)
 signal audio_play_requested(audio_path: String, loop: bool)
 ## The dialogue log changed: read [method get_dialogue_log] to redraw it.
-## A handler reads the log; a host that starts a dialogue or goes Back in response defers that call with
-## [method Object.call_deferred], because the signal can fire inside [method select_option] just before the walk.
+## A handler only reads the log; any call that changes the dialogue (choose, advance, stop, start or Back) is
+## deferred with [method Object.call_deferred], because the signal fires in the middle of the component's own work:
+## inside [method select_option], before a line's [signal dialogue_updated] and before [signal dialogue_restored].
 signal dialogue_log_changed()
 
 # =============================================================================
