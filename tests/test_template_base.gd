@@ -531,6 +531,7 @@ func _test_line_heights() -> void:
 ## An MSDF font or a font of fixed size measures every size from one entry in the text server and scales it, so a
 ## height set for one size would reach every other: the base leaves their heights as Godot gives them. An MSDF font's
 ## heights never move with the oversampling, so text in Rubik imported as MSDF keeps its 1080p heights at every scale.
+## An MSDF font draws sharp at any size, so the base gives it no oversampling, which would only draw its glyphs again.
 func _test_msdf_and_fixed_size_fonts() -> void:
 	var regular := load(SHARED + "fonts/Rubik-Regular.ttf") as FontFile
 	var bold := load(SHARED + "fonts/Rubik-Bold.ttf") as FontFile
@@ -546,6 +547,8 @@ func _test_msdf_and_fixed_size_fonts() -> void:
 		await process_frame
 		await process_frame
 		_check("at %dx%d every text in an MSDF font is as tall as at 1080 (got %s, %s at 1080)" % [shape.x, shape.y, msdf.heights(), at_1080], msdf.heights() == at_1080)
+	var oversamplings := msdf.sharp_fonts.map(func(font: FontFile) -> float: return font.oversampling)
+	_check("and no MSDF font was given an oversampling (got %s)" % [oversamplings], oversamplings == [0.0, 0.0])
 	viewport.remove_child(msdf)
 	msdf.free()
 	viewport.size = Vector2i(1280, 720)

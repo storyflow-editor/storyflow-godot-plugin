@@ -86,10 +86,10 @@ const BOUND_ROW := &"storyflow_template_option"
 @export var options_fade := 0.18
 ## The Stage's height in design units: the Stage is scaled by viewport height / this.
 @export var reference_height := 1080.0
-## Fonts drawn at the size they have on screen. Each gets the Stage's scale times the viewport's final
-## scale as its oversampling whenever that changes; a FontVariation passes it to its base font. The
-## Stage's text in them keeps the line heights it has at oversampling 1, except in a font of fixed size,
-## where it takes the heights Godot gives it.
+## Fonts drawn at the size they have on screen. Each but an MSDF font, which draws sharp at any size, gets
+## the Stage's scale times the viewport's final scale as its oversampling whenever that changes; a
+## FontVariation passes it to its base font. The Stage's text in them keeps the line heights it has at
+## oversampling 1, except in an MSDF font or a font of fixed size, where it takes the heights Godot gives it.
 @export var sharp_fonts: Array[Font] = []
 
 ## The component this template follows. A template reads it (get_dialogue_log() in
@@ -350,7 +350,7 @@ func _apply_scale() -> void:
 ## which holds none of the glyphs drawn in the file, so the lines another template keeps in it stay as they are. An MSDF
 ## font or a font of fixed size measures every size from one entry and scales it, so a height set for one size would
 ## reach every other: its lines keep the heights Godot gives them, which never move with the oversampling for an MSDF
-## font.
+## font. An MSDF font draws sharp at any size, so it gets no oversampling at all.
 static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> void:
 	var variation := font as FontVariation
 	if variation:
@@ -358,10 +358,11 @@ static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> v
 			_oversample(variation.base_font, oversampling, texts)
 		return
 	var file := font as FontFile
-	if file == null:
+	# An MSDF font draws sharp at any size: an oversampling would only make it draw its glyphs again.
+	if file == null or file.multichannel_signed_distance_field:
 		return
 	file.oversampling = oversampling
-	if oversampling == 1.0 or not texts.has(file) or file.multichannel_signed_distance_field or file.fixed_size > 0:
+	if oversampling == 1.0 or not texts.has(file) or file.fixed_size > 0:
 		return
 	# Not a duplicate(): that would copy every glyph the file holds, which is every glyph drawn in it so far.
 	var unscaled := FontFile.new()
