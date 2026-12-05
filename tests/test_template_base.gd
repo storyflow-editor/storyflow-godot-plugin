@@ -1,16 +1,19 @@
 extends SceneTree
-## The dialogue templates' base (addons/storyflow/ui/templates/shared/storyflow_template_ui.gd) on a minimal
-## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
-## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
-## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
-## shapes, the line heights of text in the templates' fonts at each scale and in MSDF and fixed size copies of them,
-## and that measuring them reads none of the glyphs the fonts hold (on templates of text alone), Back and Leave, the
-## keys and the highlight, the pointer and the wheel, clicks on the stage, input
-## while the options fade in, keys pressed or the wheel turned with Ctrl, Alt or Meta held, keys read by their
-## label or their place and a second initialize. Then Leave, Back or a restart in the middle of a fade.
-## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio
-## flags, a restore nobody announced Back's availability for, a burst of log changes, the template's own tweens
-## and rows a template keeps from line to line. Then the shared theme and assets.
+## The dialogue templates' base (addons/storyflow/ui/templates/shared/storyflow_template_ui.gd) on a minimal template
+## built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and Leave. First the
+## shared theme and assets. Then a real component plays the parity story (tests/fixtures/dialogue-log-v1/parity)
+## inside a 1920x1080 SubViewport, and input goes in through SubViewport.push_input as a player's would. The scale at
+## other window shapes. The line heights of text in the templates' fonts at each scale and in MSDF and fixed size
+## copies of them, with no oversampling for an MSDF font. Measuring them reads none of the glyphs the fonts hold (on
+## templates of text alone). Back and Leave, the keys and the highlight, the pointer and the wheel and clicks on the
+## Stage. Input while the options or the Stage fade in. Keys pressed or the wheel turned with Ctrl, Alt or Meta held.
+## Keys read by their label or their place, the keypad's by NumLock. A second initialize and the log's redraws. Leave,
+## Back or a restart in the middle of a fade. The focus going back to the game's control when the dialogue ends.
+## tests/template_test_stub.gd stands in for the component where a test sets what the story can't give: audio flags, a
+## restore nobody announced Back's availability for, a burst of log changes and the template's own tweens. Then rows a
+## template keeps from line to line: a press on a kept row while the next line's options fade in and the pointer's
+## first motion over a kept row. Then a press dragged off an option, a press dragged onto another option and a
+## template without its OptionTemplate or the Text in it.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
