@@ -8,8 +8,10 @@ extends SceneTree
 ## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
 ## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
 ## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
-## past the count, the pointer following the highlight (section 4.6), a press dragged off its segment, the colours the
-## list shares with the ring (section 7, item 2) and story text shown as written and collapsed (E13).
+## past the count, the pointer following the highlight (section 4.6), a press dragged off its segment and the colours
+## the list shares with the ring (section 7, item 2). Then two restyles the template still dresses (a row box that
+## takes no fill and a LabelSettings on the labels and on the rows' text) and story text shown as written and
+## collapsed (E13).
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##
@@ -131,6 +133,7 @@ func _initialize() -> void:
 		await _test_press_dragged_off()
 		await _test_shared_colours()
 		await _test_textured_rows()
+		await _test_label_settings_colours()
 		await _test_story_text()
 		await _test_editor_preview()
 		root.remove_child(viewport)
@@ -360,9 +363,11 @@ func _fill(row: Control) -> Color:
 	return box.bg_color if box else Color.TRANSPARENT
 
 
-## The colour [param label] draws its text in.
+## The colour [param label] draws its text in: its LabelSettings' font colour when it has one, else its theme's.
 func _ink(label: Label) -> Color:
-	return label.get_theme_color("font_color") if label else Color.TRANSPARENT
+	if label == null:
+		return Color.TRANSPARENT
+	return label.label_settings.font_color if label.label_settings else label.get_theme_color("font_color")
 
 
 ## The options [param wheel] lights, by index.
@@ -751,6 +756,56 @@ func _test_textured_rows() -> void:
 	_key(KEY_DOWN)
 	_check("and the highlighted row in its hover box, the others in their normal one", _box(rows[0]) == hover
 		and rows.slice(1).all(func(row: Control) -> bool: return _box(row) == normal))
+	await _free_stubbed(pair)
+
+
+## A LabelSettings colours its label over any theme colour, and the list's rows share the OptionTemplate's. With one
+## LabelSettings on OptionLabel1 and OptionLabel2 and another on the OptionTemplate's Text, the highlighted label and
+## row still wear the hover text and the others the normal text: each label colours a copy of its own, made once,
+## which keeps the rest of the look. The LabelSettings the scene gave them stay as they were.
+func _test_label_settings_colours() -> void:
+	var labels_look := LabelSettings.new()
+	labels_look.outline_size = 3
+	var rows_look := LabelSettings.new()
+	rows_look.outline_size = 3
+	var restyle := func(root_node: Node):
+		var stage := root_node.get_node("Stage")
+		for label_name in ["OptionLabel1", "OptionLabel2"]:
+			(stage.find_child(label_name, true, false) as Label).label_settings = labels_look
+		(stage.find_child("OptionTemplate", true, false).get_node("Text") as Label).label_settings = rows_look
+	var pair := _stubbed(restyle)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	var wheel = _part(ui, "Wheel")
+	_move(EMPTY)
+	stub.show_line(Stub.line("Which way?", ["Left.", "Right."]))
+	await _settle(ui)
+	var labels := [_part(ui, "OptionLabel1") as Label, _part(ui, "OptionLabel2") as Label]
+	_check("with a LabelSettings on OptionLabel1 and OptionLabel2, both wear the normal text (got %s, %s)" % [_ink(labels[0]), _ink(labels[1])],
+		_ink(labels[0]) == wheel.normal_text and _ink(labels[1]) == wheel.normal_text)
+	_key(KEY_DOWN)
+	var own: LabelSettings = labels[0].label_settings
+	_check("the highlighted label wears the hover text and the other the normal text (got %s, %s)" % [_ink(labels[0]), _ink(labels[1])],
+		_ink(labels[0]) == wheel.hover_text and _ink(labels[1]) == wheel.normal_text)
+	_check("each through a copy of its own that keeps the rest of the look", own != labels_look
+		and labels[1].label_settings != labels_look and labels[1].label_settings != own and own.outline_size == 3)
+	_key(KEY_DOWN)
+	_check("made once: the highlight moving on colours the same copy", labels[0].label_settings == own
+		and _ink(labels[0]) == wheel.normal_text and _ink(labels[1]) == wheel.hover_text)
+	var texts := []
+	for i in 7:
+		texts.append("Path %d." % (i + 1))
+	stub.show_line(Stub.line("Which path?", texts))
+	await _settle(ui)
+	var rows := [_row(ui, "Option1"), _row(ui, "Option2")]
+	_check("with a LabelSettings on the OptionTemplate's Text, the rows wear the normal text (got %s, %s)" % [_ink(_row_text(rows[0])), _ink(_row_text(rows[1]))],
+		_ink(_row_text(rows[0])) == wheel.normal_text and _ink(_row_text(rows[1])) == wheel.normal_text)
+	_key(KEY_DOWN)
+	_check("the highlighted row wears the hover text and the others the normal text (got %s, %s)" % [_ink(_row_text(rows[0])), _ink(_row_text(rows[1]))],
+		_ink(_row_text(rows[0])) == wheel.hover_text and _ink(_row_text(rows[1])) == wheel.normal_text)
+	_check("the LabelSettings the scene gave the labels and the OptionTemplate's Text stay as they were",
+		labels_look.font_color == Color.WHITE and rows_look.font_color == Color.WHITE
+		and (_part(ui, "OptionTemplate").get_node("Text") as Label).label_settings == rows_look)
 	await _free_stubbed(pair)
 
 

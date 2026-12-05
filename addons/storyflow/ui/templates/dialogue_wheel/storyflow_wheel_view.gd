@@ -13,7 +13,7 @@ extends Control
 ## each option's segment, its shade and its leader; the slots no option takes and the two stretches that close the ring,
 ## each with its shade; the hub; the outer rim, then the inner one; the pointer's rest circle, then its arrow. The
 ## labels are the Labels OptionLabel1 to OptionLabel6 under it, whose font and size the scene sets: the Wheel places,
-## aligns and colours them.
+## aligns and colours them, a label with a LabelSettings through a copy of its own ([method ink_label]).
 ##
 ## The Wheel makes a button for each option, Option1 to Option6, at its segment's box. A button takes a point on its
 ## segment's polygon or in its label's box, so hovering or clicking either acts on the option. The rest of the Wheel
@@ -41,6 +41,8 @@ const HUB_STEPS := 32
 const ELLIPSE_POINTS := 96
 ## The options the ring shows in the Godot editor: six fill every slot.
 const PREVIEW_OPTIONS := 6
+## The meta of a label holding the copy of its LabelSettings that [method ink_label] made for it alone.
+const OWN_SETTINGS := &"storyflow_own_label_settings"
 
 
 ## One option's hit area: a button at its segment's box that takes a point on the segment's polygon or in its
@@ -200,10 +202,27 @@ func _is_lit(index: int) -> bool:
 ## options change.
 func _paint() -> void:
 	for i in _slots.size():
-		var ink := hover_text if _is_lit(i) else normal_text
-		if _labels[i].get_theme_color("font_color") != ink:
-			_labels[i].add_theme_color_override("font_color", ink)
+		ink_label(_labels[i], hover_text if _is_lit(i) else normal_text)
 	queue_redraw()
+
+
+## Colours [param label]'s text [param ink], for an option's label here and for a row's text in the template's list.
+## A label with a LabelSettings draws in that resource's font colour over any theme colour, and a label copied from
+## another, as a row's is, shares its resource. So such a label first gets a copy of its own, which then takes the
+## colour each time. Any other label takes the colour as a theme override.
+static func ink_label(label: Label, ink: Color) -> void:
+	var settings := label.label_settings
+	if settings == null:
+		if label.get_theme_color("font_color") != ink:
+			label.add_theme_color_override("font_color", ink)
+		return
+	if settings.font_color == ink:
+		return
+	if not label.has_meta(OWN_SETTINGS) or label.get_meta(OWN_SETTINGS) != settings:
+		settings = settings.duplicate() as LabelSettings
+		label.label_settings = settings
+		label.set_meta(OWN_SETTINGS, settings)
+	settings.font_color = ink
 
 
 ## Places each option's button on its segment's box and its label at its anchor for this size: a right label left

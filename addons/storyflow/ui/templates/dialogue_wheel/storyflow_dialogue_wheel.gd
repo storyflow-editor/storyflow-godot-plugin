@@ -85,13 +85,10 @@ func _dress(row: Button, lit: bool) -> void:
 
 
 ## Colours [param row]'s text in the Wheel's hover text colour while the row is highlighted and in its normal text
-## colour otherwise.
+## colour otherwise, as the Wheel colours its labels.
 func _ink_row(row: Button) -> void:
 	var index := _rows.find(row)
-	var ink := _wheel.hover_text if index >= 0 and index == _lit else _wheel.normal_text
-	var text := row.get_node(^"Text") as Label
-	if text.get_theme_color("font_color") != ink:
-		text.add_theme_color_override("font_color", ink)
+	WheelView.ink_label(row.get_node(^"Text") as Label, _wheel.hover_text if index >= 0 and index == _lit else _wheel.normal_text)
 
 
 ## Hangs the Line above the options: the list's top while the list shows, else the Wheel's, which stays put while
