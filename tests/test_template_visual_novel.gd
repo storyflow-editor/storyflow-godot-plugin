@@ -785,21 +785,21 @@ func _test_rows() -> void:
 
 
 ## E12 with section 1: Play draws no fade on a line, so a new line's Line shows at once, while its options fade in as
-## one group over 0.18 s.
+## one group over 0.18 s. Read from the fade itself, never a clock, so a slow frame can't fail it.
 func _test_fades() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
 	var ui: Node = pair[1]
 	await _settle(ui)
+	_check("the options fade over 0.18 s (got %s)" % ui.options_fade, is_equal_approx(ui.options_fade, 0.18))
 	stub.show_line(Stub.line("Pick one.", ["A.", "B."]))
-	var started := Time.get_ticks_msec()
 	var line := _part(ui, "Line")
 	var options := _part(ui, "Options")
 	_check("a new line shows the Line at once", line != null and line.modulate.a == 1.0)
-	_check("while its options start clear", options != null and options.modulate.a == 0.0)
+	_check("while its options start clear and fade in", options != null and options.modulate.a == 0.0 and ui._fading(options)
+		and not ui.is_settled())
 	await _settle(ui)
-	var took := (Time.get_ticks_msec() - started) / 1000.0
-	_check("and fade in over 0.18 s (took %.2f s)" % took, options != null and options.modulate.a == 1.0 and took >= 0.15 and took <= 1.0)
+	_check("and are whole once the fade ends", options != null and options.modulate.a == 1.0)
 	await _free_stubbed(pair)
 
 
