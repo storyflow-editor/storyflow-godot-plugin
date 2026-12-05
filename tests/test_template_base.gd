@@ -728,7 +728,8 @@ func _test_clicks() -> void:
 
 
 ## Ruling 3, while a line's options fade in: the keys, the wheel and a row taking the focus leave the options
-## and the highlight alone, though hover still moves the highlight. Back, Escape and Leave still act.
+## and the highlight alone, though hover still moves the highlight. Back, Escape and Leave still act. The Stage's
+## own fade-in at a dialogue's start holds the options the same way, while a line without options still goes on.
 func _test_options_fade() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -773,6 +774,44 @@ func _test_options_fade() -> void:
 	_check("the next dialogue's options fade in", _node(component) == OPTIONS_3 and ui.options.modulate.a < 1.0)
 	_click(_center(ui.get_node("Stage/Leave")))
 	_check("Leave ends the dialogue while the options fade in", not component.is_dialogue_active())
+	await _dispose(component)
+	# A Stage kept clear for a minute at the start still fades in after the options have.
+	var slow := MinimalTemplate.new()
+	slow.fade_in_delay = 60.0
+	var slow_scene := PackedScene.new()
+	slow_scene.pack(slow)
+	slow.free()
+	component = Component.new()
+	component.trace_enabled = false
+	component.dialogue_ui_scene = slow_scene
+	viewport.add_child(component)
+	component.start_dialogue_with_script(project.startup_script)
+	ui = _ui(component)
+	var stage: Control = ui.get_node("Stage")
+	_key(KEY_SPACE)
+	_key(KEY_SPACE)
+	_check("Space goes on while the Stage fades in", _node(component) == OPTIONS_3 and stage.modulate.a == 0.0)
+	for i in 600:
+		await process_frame
+		if not ui._fading(ui.options):
+			break
+	_check("the options have faded in while the Stage still fades in", ui.options.modulate.a == 1.0 and ui._fading(stage))
+	_key(KEY_1)
+	_key(KEY_DOWN)
+	_button(EMPTY, MOUSE_BUTTON_WHEEL_DOWN)
+	_check("1, Down and the mouse wheel do nothing while the Stage fades in",
+		_node(component) == OPTIONS_3 and ui.highlights.is_empty() and viewport.gui_get_focus_owner() == null)
+	_move(_center(ui.rows[1]))
+	_check("hover highlights an option while the Stage fades in", _highlight_is(ui, 1))
+	_key(KEY_ENTER)
+	_key(KEY_F)
+	_click(_center(ui.rows[1]))
+	_check("Enter, F and a click on an option do nothing while the Stage fades in", _node(component) == OPTIONS_3)
+	_key(KEY_TAB)
+	_check("a row taking the focus while the Stage fades in leaves the highlight where it was", _highlight_is(ui, 1))
+	ui._finish_fade(stage)
+	_key(KEY_2)
+	_check("once the Stage is in, the keys choose", _node(component) == OPTIONS_6)
 	await _dispose(component)
 
 

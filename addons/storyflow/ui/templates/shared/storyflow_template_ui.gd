@@ -40,9 +40,10 @@ extends Control
 ## [b]Fades.[/b] At each dialogue start the Stage stays clear for [member fade_in_delay], then fades in
 ## linearly over [member fade_in_duration]. Each new or restored line fades the Line in over
 ## [member line_fade] and the options group, the Stage's Options or else its Wheel, over
-## [member options_fade]. While the options fade in, the keys, the wheel and clicks leave them alone and
-## a row taking the focus leaves the highlight where it was; hover still moves it. Escape, Leave and Back
-## still act. An update of the line on screen never fades again.
+## [member options_fade]. While the Stage or the options fade in, the keys, the wheel and clicks leave the
+## options alone and a row taking the focus leaves the highlight where it was; hover still moves it.
+## Escape, Leave and Back still act, and a line without options still goes on. An update of the line on
+## screen never fades again.
 ##
 ## [b]Hooks.[/b] A template overrides [method _show_state] and [method _on_log_changed]. By default its
 ## options are [member _rows] and the highlighted row wears its hover look. A template whose options are
@@ -181,9 +182,9 @@ func _on_log_changed() -> void:
 # =============================================================================
 
 ## Chooses the option at [param index] of the line on screen. Does nothing past its options or while
-## they fade in.
+## they wait ([method _options_wait]).
 func choose(index: int) -> void:
-	if not _active() or _fading(_options_part):
+	if not _active() or _options_wait():
 		return
 	var state: StoryFlowDialogueState = _component.get_current_dialogue()
 	if state and index >= 0 and index < state.options.size():
@@ -623,13 +624,13 @@ func _on_option_input(event: InputEvent, row: Control) -> void:
 		_on_option_hovered(row)
 
 
-## A row took the focus: Tab, a press or the game. While the options fade in, the focus goes back to the
-## highlighted row, or nowhere, and the highlight stays.
+## A row took the focus: Tab, a press or the game. While the options wait ([method _options_wait]), the focus
+## goes back to the highlighted row, or nowhere, and the highlight stays.
 func _on_option_focused(row: Control) -> void:
 	var index := _option_index(row)
 	if index < 0 or index == _highlight:
 		return
-	if _fading(_options_part):
+	if _options_wait():
 		_focus_highlight(_option_controls())
 	else:
 		highlight(index, "keys")
@@ -743,7 +744,7 @@ func _input(event: InputEvent) -> void:
 		leave()
 	elif code == KEY_SPACE:
 		advance()
-	elif _fading(_options_part):
+	elif _options_wait():
 		return
 	elif digit > 0:
 		choose(digit - 1)
@@ -762,7 +763,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if wheel.ctrl_pressed or wheel.alt_pressed or wheel.meta_pressed:
 		return
 	get_viewport().set_input_as_handled()
-	if not _fading(_options_part):
+	if not _options_wait():
 		_move_highlight(-1 if wheel.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 
 
@@ -827,6 +828,12 @@ func _fade_in(item: CanvasItem, duration: float) -> void:
 	if item:
 		item.modulate.a = 0.0
 		fade(item, 1.0, duration)
+
+
+## Whether the options wait for a fade: the Stage's at a dialogue's start or their own. Till both end the keys, the
+## wheel and clicks leave the options alone.
+func _options_wait() -> bool:
+	return _fading(_stage) or _fading(_options_part)
 
 
 func _fading(item: CanvasItem) -> bool:
