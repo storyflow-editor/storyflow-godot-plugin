@@ -12,7 +12,7 @@ extends SceneTree
 ## box and the name plate; story text that looks like markup, line breaks, text blocks, a long word, the wrap at
 ## W - 156 and the cut after seven lines (Review Focus 2, E13); the Continue by the line (E11); the rows' looks and icons
 ## (E9, E10); the Line showing at once while the options fade in (E12). Last, seven lines on a 720p stage and the parts
-## on a 4:3 one.
+## on a 4:3 stage and on one narrower than the options' list.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_visual_novel.gd
@@ -100,6 +100,7 @@ func _initialize() -> void:
 		await _test_fades()
 		await _test_seven_lines_at_720()
 		await _test_four_by_three()
+		await _test_narrow_stage()
 		root.remove_child(viewport)
 		viewport.free()
 		await process_frame
@@ -258,14 +259,15 @@ func _format(rect: Rect2) -> String:
 	return "[%s, %s, %s, %s]" % [snappedf(rect.position.x, 0.01), snappedf(rect.position.y, 0.01), snappedf(rect.size.x, 0.01), snappedf(rect.size.y, 0.01)]
 
 
-## Every part [param want] names is shown where it says, within 2 du or 4 du for a text-sized box. Every other part
-## the contract measures is absent.
+## Every part [param want] names is shown where it says, in the Stage's design units, within 2 du or 4 du for a
+## text-sized box. Every other part the contract measures is absent.
 func _check_parts(ui: Node, state: String, want: Dictionary) -> void:
+	var to_stage := (ui.get_node(^"Stage") as Control).get_global_transform().affine_inverse()
 	for part_name in PARTS:
 		var control := _part(ui, part_name)
 		if want.has(part_name):
 			var tolerance := 4.0 if part_name in TEXT_SIZED else 2.0
-			var rect := control.get_global_rect() if control else Rect2()
+			var rect := to_stage * control.get_global_rect() if control else Rect2()
 			_check("%s: %s at %s within %d du (got %s)" % [state, part_name, _format(want[part_name]), tolerance, _format(rect)],
 				_shown(control) and _near(rect, want[part_name], tolerance))
 		else:
@@ -841,5 +843,34 @@ func _test_four_by_three() -> void:
 	await _settle(ui)
 	_check_parts(ui, "4:3 options-3", _with(frame, {"Options": Rect2(340, 604, 760, 130), "Option1": Rect2(340, 604, 760, 40),
 		"Option2": Rect2(340, 649, 760, 40), "Option3": Rect2(340, 694, 760, 40)}))
+	await _free_stubbed(pair)
+	viewport.size = Vector2i(1920, 1080)
+
+
+## Section 3's rules in W on a stage narrower than the options' 760: a 1080x1920 viewport makes the stage 607.5 wide.
+## The Background and the box span it, the box's right column follows its right edge and the plate keeps its place,
+## while the Portrait's square and the options' list keep their size, centred, and overflow the stage, as in Play.
+func _test_narrow_stage() -> void:
+	viewport.size = Vector2i(1080, 1920)
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	stub.set_back(true)
+	var speaking: Object = _speaking("You came back.", "Mara", _picture(800, 1200))
+	speaking.image = _picture(1920, 1080)
+	stub.show_line(speaking)
+	await _settle(ui)
+	var stage := ui.get_node(^"Stage") as Control
+	_check("a 1080x1920 viewport makes the stage 607.5 wide (got %s)" % snappedf(stage.size.x, 0.01), absf(stage.size.x - 607.5) <= 0.01)
+	var frame := {"Background": Rect2(0, 0, 607.5, 1080), "Portrait": Rect2(-209.25, 179, 1026, 1026),
+		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 244), "Back": Rect2(527.5, 808, 32, 32),
+		"Leave": Rect2(527.5, 856, 32, 32)}
+	_check_parts(ui, "9:16 speaker", _with(frame, {"Continue": Rect2(527.5, 1020, 32, 32)}))
+	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
+	asking.image = speaking.image
+	stub.show_line(asking)
+	await _settle(ui)
+	_check_parts(ui, "9:16 options-3", _with(frame, {"Options": Rect2(-76.25, 604, 760, 130), "Option1": Rect2(-76.25, 604, 760, 40),
+		"Option2": Rect2(-76.25, 649, 760, 40), "Option3": Rect2(-76.25, 694, 760, 40)}))
 	await _free_stubbed(pair)
 	viewport.size = Vector2i(1920, 1080)
