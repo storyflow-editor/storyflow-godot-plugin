@@ -289,6 +289,7 @@ func _initialize() -> void:
 	await _test_initialize_twice()
 	await _test_log_redraws()
 	await _test_leave_back_and_restart_mid_fade()
+	await _test_focus_hand_back()
 	await _test_with_stub()
 	await _test_press_on_a_kept_row_mid_fade()
 	await _test_first_motion_over_a_kept_row()
@@ -963,6 +964,86 @@ func _test_leave_back_and_restart_mid_fade() -> void:
 	await _settle(newest)
 	_check("the replaced UIs are freed", not is_instance_valid(older) and not is_instance_valid(second))
 	await _dispose(component)
+
+
+## The template takes the focus for the highlight and gives it back. A control the game focused before the dialogue
+## started has the focus again once the dialogue ends, by Leave and by the story's end, as the component frees the
+## template. So has one when a template the game holds ends and hides, and freeing that template later moves the focus
+## no more. A control the game focused during the dialogue keeps the focus.
+func _test_focus_hand_back() -> void:
+	var game := Button.new()
+	game.text = "Talk"
+	game.position = Vector2(1600, 300)
+	viewport.add_child(game)
+	var other := Button.new()
+	other.text = "Map"
+	other.position = Vector2(1600, 400)
+	viewport.add_child(other)
+	game.grab_focus()
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_check("the dialogue starts with the focus where the game put it", viewport.gui_get_focus_owner() == game)
+	_key(KEY_SPACE)
+	_key(KEY_SPACE)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_check("the highlight takes the focus", _highlight_is(ui, 0))
+	_click(_center(ui.get_node("Stage/Leave")))
+	await process_frame
+	_check("ended by Leave, the template is freed and the control the game focused before the start has the focus again",
+		not is_instance_valid(ui) and viewport.gui_get_focus_owner() == game)
+	component.start_dialogue_with_script(project.startup_script)
+	ui = _ui(component)
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_key(KEY_SPACE)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_key(KEY_ENTER)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_key(KEY_ENTER)
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_check("the last line goes on to the story's end", not component.is_dialogue_active())
+	await process_frame
+	_check("ended by the story's end, the control the game focused before the start has the focus again",
+		not is_instance_valid(ui) and viewport.gui_get_focus_owner() == game)
+	component.start_dialogue_with_script(project.startup_script)
+	ui = _ui(component)
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_key(KEY_SPACE)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	other.grab_focus()
+	_key(KEY_ESCAPE)
+	await process_frame
+	_check("a control the game focused during the dialogue keeps the focus as the dialogue ends",
+		not is_instance_valid(ui) and viewport.gui_get_focus_owner() == other)
+	await _dispose(component)
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var held := template_scene.instantiate()
+	held.initialize_with_component(stub)
+	viewport.add_child(held)
+	game.grab_focus()
+	stub.start()
+	stub.show_line(Stub.line("Pick one.", ["A.", "B."]))
+	await _settle(held)
+	_key(KEY_DOWN)
+	_check("on a template the game holds the highlight takes the focus", _highlight_is(held, 0))
+	stub.stop_dialogue()
+	_check("its dialogue's end hides it and gives the focus back to the control the game focused before the start",
+		not held.visible and viewport.gui_get_focus_owner() == game)
+	viewport.gui_release_focus()
+	viewport.remove_child(held)
+	held.free()
+	_check("freed later, with the focus on nothing, it gives the focus to no control", viewport.gui_get_focus_owner() == null)
+	for node in [stub, game, other]:
+		viewport.remove_child(node)
+		node.free()
 
 
 func _test_with_stub() -> void:

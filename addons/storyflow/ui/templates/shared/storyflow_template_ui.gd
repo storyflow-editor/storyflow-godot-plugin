@@ -23,8 +23,11 @@ extends Control
 ## gave goes when the pointer leaves. A row a new line shows under a still pointer, such as a row a template
 ## keeps from line to line, is not hovered until the pointer moves: its first motion over the row highlights
 ## it, as entering does. Godot can count such a row as hovered with no highlight, so a template shows the
-## highlight from [method _on_highlight_changed] alone, never from a row's own hover or press look. While a
-## dialogue runs, keys are read in _input and marked handled:
+## highlight from [method _on_highlight_changed] alone, never from a row's own hover or press look. When the
+## dialogue ends or the template is freed, the control that had the focus as the dialogue started takes it
+## back, if it is still in the tree and visible and the focus is now on one of the template's controls or on
+## nothing. A control the game focused during the dialogue keeps it. While a dialogue runs, keys are read in
+## _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
 ## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
 ## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, and so does every key of
@@ -118,6 +121,9 @@ var _pointer_row := 0
 ## button stops taking the mouse in its own handler (Back hides on the first line), so only a click
 ## that began on the Stage goes on.
 var _stage_pressed := false
+## The control that had the focus when the dialogue started, by instance id, 0 for none: [method _hand_back_focus]
+## gives it the focus back.
+var _focus_before := 0
 var _oversampling := 0.0
 var _stage: Control = null
 var _back_part: BaseButton = null
@@ -291,6 +297,7 @@ func _notification(what: int) -> void:
 		NOTIFICATION_EXIT_TREE:
 			if get_viewport().size_changed.is_connected(_apply_scale):
 				get_viewport().size_changed.disconnect(_apply_scale)
+			_hand_back_focus()
 			_disconnect_component()
 
 
@@ -489,6 +496,8 @@ func _sync() -> void:
 func _on_component_started() -> void:
 	if not _acts():
 		return
+	var focused: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	_focus_before = focused.get_instance_id() if focused else 0
 	visible = true
 	_shown_serial = -1
 	highlight(-1, "keys")
@@ -519,6 +528,23 @@ func _on_component_ended() -> void:
 	highlight(-1, "keys")
 	_end_animations()
 	visible = false
+	_hand_back_focus()
+
+
+## The dialogue ended or the template leaves the tree: the control that had the focus when the dialogue started takes
+## it back, if that control is still in the tree, visible and able to take it and the focus is now on one of this
+## template's controls or on nothing. A control the game focused since keeps it.
+func _hand_back_focus() -> void:
+	if _focus_before == 0:
+		return
+	var control := instance_from_id(_focus_before) as Control
+	_focus_before = 0
+	if control == null or not is_inside_tree() or not control.is_inside_tree() or not control.is_visible_in_tree() \
+			or control.focus_mode == FOCUS_NONE:
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused == null or focused == self or is_ancestor_of(focused):
+		control.grab_focus()
 
 
 func _on_component_back_availability(_availability: Dictionary) -> void:
