@@ -3,10 +3,12 @@ extends SceneTree
 ## template built in code: a Stage holding a Line, option rows it builds for each line, a scroll box, Back and
 ## Leave. A real component plays the parity story (tests/fixtures/dialogue-log-v1/parity) inside a 1920x1080
 ## SubViewport, and input goes in through SubViewport.push_input as a player's would: the scale at other window
-## shapes, Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage and a second
+## shapes, Back and Leave, the keys and the highlight, the pointer and the wheel, clicks on the stage, input
+## while the options fade in, keys pressed with Ctrl, Alt or Meta held, the digits by their place and a second
 ## initialize. Then Leave, Back or a restart in the middle of a fade. tests/template_test_stub.gd stands in for
 ## the component where a test sets what the story can't give: audio flags, a restore nobody announced Back's
-## availability for and a burst of log changes. Then the shared theme and assets.
+## availability for, a burst of log changes, the template's own tweens and rows a template keeps from line to
+## line. Then the shared theme and assets.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
@@ -47,6 +49,8 @@ class MinimalTemplate extends "res://addons/storyflow/ui/templates/shared/storyf
 	## Each index _on_highlight_changed was given.
 	var highlights: Array = []
 	var log_redraws := 0
+	## Keep the rows from line to line while the count of options stays, as a template with fixed slots does.
+	var keep_rows := false
 	var rows: Array = []
 	var line: Label
 	var options: VBoxContainer
@@ -104,6 +108,10 @@ class MinimalTemplate extends "res://addons/storyflow/ui/templates/shared/storyf
 	func _show_state(state: DialogueState, how: String) -> void:
 		shown.append([how, state.node_id])
 		line.text = state.text
+		if keep_rows and rows.size() == state.options.size():
+			for i in rows.size():
+				rows[i].text = state.options[i].text
+			return
 		for row in rows:
 			options.remove_child(row)
 			row.queue_free()
@@ -143,10 +151,14 @@ func _initialize() -> void:
 	await _test_keys()
 	await _test_pointer_and_wheel()
 	await _test_clicks()
+	await _test_options_fade()
+	await _test_modified_keys()
+	await _test_digits_by_position()
 	await _test_initialize_twice()
 	await _test_log_redraws()
 	await _test_leave_back_and_restart_mid_fade()
 	await _test_with_stub()
+	await _test_press_on_a_kept_row_mid_fade()
 	root.remove_child(viewport)
 	viewport.free()
 	await process_frame
@@ -222,14 +234,19 @@ func _settle(ui: Node) -> void:
 	_check("the template settles", false)
 
 
-func _key(keycode: Key, pressed := true, released := true) -> void:
+## Pushes the press of the key labelled [param keycode], then its release, as [param pressed] and
+## [param released] ask. The key sits where [param physical] says, where its label says when that is KEY_NONE,
+## and [param modifier] ("ctrl", "alt", "meta" or "shift") is held.
+func _key(keycode: Key, pressed := true, released := true, physical := KEY_NONE, modifier := "") -> void:
 	for down in [true, false]:
 		if (down and not pressed) or (not down and not released):
 			continue
 		var event := InputEventKey.new()
 		event.keycode = keycode
-		event.physical_keycode = keycode
+		event.physical_keycode = keycode if physical == KEY_NONE else physical
 		event.pressed = down
+		if modifier != "":
+			event.set(modifier + "_pressed", true)
 		viewport.push_input(event)
 
 
@@ -440,6 +457,97 @@ func _test_clicks() -> void:
 	await _dispose(component)
 
 
+## Ruling 3, while a line's options fade in: the keys, the wheel and a row taking the focus leave the options
+## and the highlight alone, hover still moves the highlight, and Back, Escape and Leave still act.
+func _test_options_fade() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await process_frame
+	_check("the options line's options fade in", _node(component) == OPTIONS_3 and ui.options.modulate.a < 1.0)
+	_move(_center(ui.rows[1]))
+	_check("hover highlights an option while the options fade in", _highlight_is(ui, 1))
+	# The second way of each pair goes twice, so a move the fade let through is never undone by the next one.
+	_key(KEY_UP)
+	_check("Up does nothing while the options fade in", _highlight_is(ui, 1))
+	_key(KEY_DOWN)
+	_key(KEY_DOWN)
+	_check("Down does nothing while the options fade in", _highlight_is(ui, 1))
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_WHEEL_DOWN)
+	_check("the mouse wheel down does nothing while the options fade in", _highlight_is(ui, 1))
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_WHEEL_UP)
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_WHEEL_UP)
+	_check("the mouse wheel up does nothing while the options fade in", _highlight_is(ui, 1))
+	_key(KEY_ENTER)
+	_check("Enter does nothing while the options fade in", _node(component) == OPTIONS_3)
+	_key(KEY_F)
+	_check("F does nothing while the options fade in", _node(component) == OPTIONS_3)
+	_key(KEY_TAB)
+	_check("a row taking the focus while the options fade in leaves the highlight where it was", _highlight_is(ui, 1))
+	_check("all of that while the options still fade in", ui.options.modulate.a < 1.0)
+	_click(_center(ui.get_node("Stage/Back")))
+	_check("Back goes back while the options fade in", _node(component) == SPEAKER and ui.shown.back() == ["restored", SPEAKER])
+	await _settle(ui)
+	component.advance_dialogue()
+	_check("the options fade in again", _node(component) == OPTIONS_3 and ui.options.modulate.a < 1.0)
+	_key(KEY_ESCAPE)
+	_check("Escape ends the dialogue while the options fade in", not component.is_dialogue_active())
+	await process_frame
+	component.start_dialogue_with_script(project.startup_script)
+	ui = _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await process_frame
+	_check("the next dialogue's options fade in", _node(component) == OPTIONS_3 and ui.options.modulate.a < 1.0)
+	_click(_center(ui.get_node("Stage/Leave")))
+	_check("Leave ends the dialogue while the options fade in", not component.is_dialogue_active())
+	await _dispose(component)
+
+
+## Ruling K4: a key pressed with Ctrl, Alt or Meta held is the game's, a key the dialogue uses too. Shift is no
+## command modifier.
+func _test_modified_keys() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_check("Down highlights the first option", _highlight_is(ui, 0))
+	for held in [[KEY_1, "ctrl"], [KEY_ENTER, "alt"], [KEY_F, "ctrl"]]:
+		var label := "%s+%s" % [String(held[1]).capitalize(), OS.get_keycode_string(held[0])]
+		_key(held[0], true, false, KEY_NONE, held[1])
+		_check(label + " is left to the game", not viewport.is_input_handled())
+		_key(held[0], false, true, KEY_NONE, held[1])
+		_check(label + " neither chooses nor moves the highlight", _node(component) == OPTIONS_3 and _highlight_is(ui, 0))
+	_key(KEY_DOWN, true, true, KEY_NONE, "shift")
+	_check("Shift is no command modifier: Shift+Down moves the highlight", _highlight_is(ui, 1))
+	await _dispose(component)
+
+
+## Ruling K5: 1 to 9 are read by the key's place, on the top row and the keypad, so a layout whose top row gives
+## & and other symbols unshifted (AZERTY) chooses too. F and the other keys are read by their label.
+func _test_digits_by_position() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await _settle(ui)
+	var three := _option_texts(component)
+	_key(KEY_AMPERSAND, true, true, KEY_1)
+	_check("the top row's first key chooses the first option whatever its label", _node(component) == OPTIONS_6 and _last_reply(component) == three[0])
+	var six := _option_texts(component)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_key(KEY_U, true, true, KEY_F)
+	_check("a key in F's place labelled otherwise does nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	_key(KEY_KP_2)
+	_check("keypad 2 chooses the second option", _node(component) == LAST and _last_reply(component) == six[1])
+	await _dispose(component)
+
+
 func _test_initialize_twice() -> void:
 	var component := _start()
 	var ui := _ui(component)
@@ -563,9 +671,54 @@ func _test_with_stub() -> void:
 		_check("fade is a quadratic ease-out: 0.75 at half time", absf(ui.line.modulate.a - 0.75) < 0.001)
 		tween.custom_step(0.2)
 		_check("fade ends at its target", is_equal_approx(ui.line.modulate.a, 1.0))
+	var own: Tween = ui.create_tween()
+	own.tween_property(ui.line, "modulate:a", 0.5, 0.4)
+	_check("register_tween gives the tween back", ui.register_tween(own) == own)
+	_check("a tween the template registered keeps it unsettled", not ui.is_settled())
+	own.custom_step(0.2)
+	_check("until the tween ends", not ui.is_settled())
+	own.custom_step(0.2)
+	_check("then the template is settled", ui.is_settled())
+	var cut: Tween = ui.register_tween(ui.create_tween())
+	cut.tween_interval(10.0)
+	ui.initialize_with_component(stub)
+	_check("handing the template its component again kills the tweens it registered", not cut.is_running())
+	await process_frame
+	var ended: Tween = ui.register_tween(ui.create_tween())
+	ended.tween_interval(10.0)
 	ui.leave()
 	_check("leave stops the dialogue", stub.calls.back() == ["stop"])
+	_check("the dialogue's end kills the tweens the template registered", not ended.is_running() and ui.is_settled())
 	_check("a template its host keeps hides when the dialogue ends", not ui.visible)
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()
+
+
+## Ruling 3 on a template that keeps its rows from line to line, as one with fixed slots does. The pointer still
+## rests on a row of the last line, so a press there while the next line's options fade in reaches the row with
+## no hover first and takes the focus. The highlight stays as it was.
+func _test_press_on_a_kept_row_mid_fade() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	var ui := template_scene.instantiate()
+	ui.keep_rows = true
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	_move(_center(ui.rows[1]))
+	_check("hover highlights the row under the pointer", _highlight_is(ui, 1))
+	stub.show_line(Stub.line("Pick again.", ["D.", "E.", "F."]))
+	_check("the next line keeps the rows, fades them in and has no highlight", ui.rows[1].text == "E." and ui.options.modulate.a < 1.0 and _highlight_is(ui, -1))
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_LEFT)
+	_check("a press on an option while the options fade in leaves the highlight as it was", _highlight_is(ui, -1))
+	_check("and chooses nothing", stub.calls.is_empty())
+	await _settle(ui)
+	_button(_center(ui.rows[1]), MOUSE_BUTTON_LEFT)
+	_check("once the options have faded in a press chooses", stub.calls == [["choose", "option-2"]])
 	viewport.remove_child(ui)
 	ui.free()
 	viewport.remove_child(stub)

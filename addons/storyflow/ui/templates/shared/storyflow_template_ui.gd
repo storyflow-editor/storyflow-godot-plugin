@@ -19,8 +19,10 @@ extends Control
 ## gave goes when the pointer leaves. While a dialogue runs, keys are read in _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
 ## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
-## leaves. The wheel moves the highlight in _unhandled_input, so a scroll container takes it first. A
-## template that overrides _input or _unhandled_input calls super.
+## leaves. The digits are read by the key's place on the top row or the keypad, so they work on any
+## layout, and the other keys by their label. A key pressed with Ctrl, Alt or Meta held is left to the
+## game, unhandled; Shift changes nothing. The wheel moves the highlight in _unhandled_input, so a scroll
+## container takes it first. A template that overrides _input or _unhandled_input calls super.
 ##
 ## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
 ## ([method can_advance_now]). So that clicks reach the Stage, every Control under it that is not a
@@ -29,12 +31,14 @@ extends Control
 ## [b]Fades.[/b] At each dialogue start the Stage stays clear for [member fade_in_delay], then fades in
 ## linearly over [member fade_in_duration]. Each new or restored line fades the Line in over
 ## [member line_fade] and the options group, the Stage's Options or else its Wheel, over
-## [member options_fade]. While the options fade in, input on them is ignored; Escape, Leave and Back
+## [member options_fade]. While the options fade in, the keys, the wheel and clicks leave them alone and
+## a row taking the focus leaves the highlight where it was; hover still moves it. Escape, Leave and Back
 ## still act. An update of the line on screen never fades again.
 ##
 ## [b]Hooks.[/b] A template overrides [method _show_state], [method _option_controls],
 ## [method _on_highlight_changed] and [method _on_log_changed]. It acts through [method choose],
-## [method advance], [method leave], [method back], [method highlight] and [method fade]. It types a
+## [method advance], [method leave], [method back], [method highlight] and [method fade], and passes each
+## tween of its own to [method register_tween], so that [method is_settled] waits for it. It types a
 ## state with the inherited [code]StoryFlowDialogueState[/code]. The base sets itself up on
 ## NOTIFICATION_READY, after the template's own _ready, which need not call super.
 
@@ -42,7 +46,8 @@ extends Control
 # which can be stale or mid-rewrite when the game launches (godotengine/godot#75388).
 const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
 
-## The keys the dialogue uses besides the digits: marked handled while a dialogue runs.
+## The keys the dialogue uses besides the digits, by their label: marked handled while a dialogue runs,
+## unless Ctrl, Alt or Meta is held.
 const DIALOGUE_KEYS := [KEY_UP, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER, KEY_F, KEY_SPACE, KEY_ESCAPE]
 ## The meta of an option row the base has bound, so a row a template keeps from line to line is bound once.
 const BOUND_ROW := &"storyflow_template_option"
@@ -53,7 +58,8 @@ const BOUND_ROW := &"storyflow_template_option"
 @export var fade_in_duration := 0.22
 ## Seconds a new or restored line takes to fade in.
 @export var line_fade := 0.12
-## Seconds the options take to fade in, as one group. Input on them waits for it; 0 shows them at once.
+## Seconds the options take to fade in, as one group. The keys, the wheel and clicks on them wait for it;
+## 0 shows them at once.
 @export var options_fade := 0.18
 ## The Stage's height in design units: the Stage is scaled by viewport height / this.
 @export var reference_height := 1080.0
@@ -73,6 +79,8 @@ var _shown_serial := -1
 var _pending := {}
 ## The fades the base started that may still run, by their item's instance id: {tween, item, to}.
 var _fades := {}
+## The tweens the template registered that may still run, by their instance id.
+var _tweens := {}
 var _highlight := -1
 var _highlight_source := "keys"
 ## True while _show_state runs, when rows leaving and arriving under the pointer are not the player's doing.
@@ -197,13 +205,33 @@ func fade(item: CanvasItem, to: float, duration: float, delay := 0.0) -> Tween:
 	return _fade(item, to, duration, delay, Tween.TRANS_QUAD)
 
 
-## Whether nothing is left to happen: no fade the base started runs and no redraw waits for the end of
-## the frame.
+## Registers [param tween], one of the template's own, and gives it back. [method is_settled] counts it
+## until it finishes, and the base kills it where it is when the template lets its component go or the
+## dialogue ends, as it ends its own fades then. Register only a tween that ends: a looping one keeps the
+## template unsettled until it is killed.
+func register_tween(tween: Tween) -> Tween:
+	if tween == null or not tween.is_valid() or _tweens.has(tween.get_instance_id()):
+		return tween
+	for kept in _tweens.keys():
+		if not _tweens[kept].is_valid():
+			_tweens.erase(kept)
+	var id := tween.get_instance_id()
+	_tweens[id] = tween
+	# By id, not the tween itself: a tween holding itself in its own connection would never be freed.
+	tween.finished.connect(_forget_tween.bind(id))
+	return tween
+
+
+## Whether nothing is left to happen: no fade the base started and no tween the template registered runs,
+## and no redraw waits for the end of the frame.
 func is_settled() -> bool:
 	if not _pending.is_empty():
 		return false
 	for entry in _fades.values():
 		if entry.tween.is_valid() and entry.tween.is_running():
+			return false
+	for tween in _tweens.values():
+		if tween.is_valid() and tween.is_running():
 			return false
 	return true
 
@@ -307,7 +335,7 @@ func _component_bindings() -> Array:
 func _disconnect_component() -> void:
 	_session += 1
 	_pending.clear()
-	_finish_fades()
+	_end_animations()
 	if is_instance_valid(_component):
 		for binding in _component_bindings():
 			if _component.is_connected(binding[0], binding[1]):
@@ -371,7 +399,7 @@ func _on_component_ended() -> void:
 	if not _acts():
 		return
 	highlight(-1, "keys")
-	_finish_fades()
+	_end_animations()
 	visible = false
 
 
@@ -473,9 +501,15 @@ func _on_option_left(row: Control) -> void:
 		highlight(-1, "hover")
 
 
+## A row took the focus: Tab, a press or the game. While the options fade in, the focus goes back to the
+## highlighted row, or nowhere, and the highlight stays.
 func _on_option_focused(row: Control) -> void:
 	var index := _option_index(row)
-	if index >= 0 and index != _highlight:
+	if index < 0 or index == _highlight:
+		return
+	if _fading(_options_part):
+		_focus_highlight(_option_controls())
+	else:
 		highlight(index, "keys")
 
 
@@ -520,10 +554,11 @@ func _move_highlight(step: int) -> void:
 
 func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key == null or not _active():
+	if key == null or not _active() or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return
 	var code := key.keycode
-	var digit := _digit(code)
+	# The digits by the key's place, so they work on any layout. An event made in code may carry only a label.
+	var digit := _digit(key.physical_keycode if key.physical_keycode != KEY_NONE else code)
 	if digit == 0 and code not in DIALOGUE_KEYS:
 		return
 	get_viewport().set_input_as_handled()
@@ -629,8 +664,12 @@ func _finish_fade(item: CanvasItem) -> void:
 	item.modulate.a = entry.to
 
 
-## Ends every fade where it was going.
-func _finish_fades() -> void:
+func _forget_tween(id: int) -> void:
+	_tweens.erase(id)
+
+
+## Ends every fade where it was going and kills every tween the template registered where it is.
+func _end_animations() -> void:
 	var entries := _fades.values()
 	_fades.clear()
 	for entry in entries:
@@ -638,3 +677,8 @@ func _finish_fades() -> void:
 			entry.tween.kill()
 		if is_instance_valid(entry.item):
 			entry.item.modulate.a = entry.to
+	var tweens := _tweens.values()
+	_tweens.clear()
+	for tween in tweens:
+		if tween.is_valid():
+			tween.kill()
