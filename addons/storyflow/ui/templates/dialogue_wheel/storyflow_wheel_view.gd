@@ -1,3 +1,4 @@
+@tool
 extends Control
 ## The Dialogue Wheel's ring, the Wheel part of storyflow_dialogue_wheel.tscn: up to six options on the segments of a
 ## ring lying tilted back around a raised hub, each with a leader line out to its label. In the hub the pointer turns
@@ -21,6 +22,11 @@ extends Control
 ## turns there the short way round; both take WHEEL_POINTER.TURN_MS, easing out. From rest onto another angle it
 ## first faces the option at once, with no sweep. It goes back to rest WHEEL_POINTER.REST_DELAY_MS after the
 ## highlight goes, unless another option is highlighted first. A new line's wheel starts at rest at angle 0.
+##
+## In the Godot editor the Wheel only draws: the ring at rest with [constant PREVIEW_OPTIONS] options and none lit, as
+## Play shows a line's wheel before the player hovers it, from the exports for this Control's size. It makes no
+## buttons, moves no label and starts nothing, so saving the scene writes what it read. A change to an export the
+## ring draws with redraws it at once.
 
 const WheelLayout = preload("res://addons/storyflow/ui/templates/shared/storyflow_wheel_layout.gd")
 ## Points along each spoke of a section's shade, from its inner arc to its outer one, so the shade's straight steps
@@ -30,6 +36,8 @@ const SHADE_STEPS := 8
 const HUB_STEPS := 32
 ## Points round each rim and the rest circle.
 const ELLIPSE_POINTS := 96
+## The options the ring shows in the Godot editor: six fill every slot.
+const PREVIEW_OPTIONS := 6
 
 
 ## One option's hit area: a button at its segment's box that takes a point on the segment's polygon or in its
@@ -47,24 +55,46 @@ class Segment extends Button:
 
 
 ## The fills an option's segment, its leader and its row in the list of seven or more options wear. Hover, pressed
-## and the highlight wear the hover fill. The hub's near edge takes the normal fill's colour.
-@export var normal_fill := Color("#8291a28c")
-@export var hover_fill := Color("#ff8a1fd9")
+## and the highlight wear the hover fill. The hub's near edge takes the normal fill's colour. Each export the ring
+## draws with redraws it when it changes.
+@export var normal_fill := Color("#8291a28c"):
+	set(value):
+		normal_fill = value
+		queue_redraw()
+@export var hover_fill := Color("#ff8a1fd9"):
+	set(value):
+		hover_fill = value
+		queue_redraw()
 ## The fill of the slots no option takes and of the two stretches that close the ring.
-@export var disabled_fill := Color("#8291a233")
+@export var disabled_fill := Color("#8291a233"):
+	set(value):
+		disabled_fill = value
+		queue_redraw()
 ## The colours an option's label and its row's text wear. Hover, pressed and the highlight wear the hover colour.
 @export var normal_text := Color("#fcfdfe")
 @export var hover_text := Color("#ff8a1f")
 ## The hub's far (top) colour, drawn at the layout's HUB.FAR alpha. The hub fades to the normal fill's colour at
 ## HUB.NEAR alpha at its near edge.
-@export var hub_color := Color("#07090c")
+@export var hub_color := Color("#07090c"):
+	set(value):
+		hub_color = value
+		queue_redraw()
 ## The colour of the two rims along the ring's edges. StoryFlow Editor draws them in the normal fill.
-@export var rim_color := Color("#8291a28c")
+@export var rim_color := Color("#8291a28c"):
+	set(value):
+		rim_color = value
+		queue_redraw()
 ## The pointer's colour: its arrow's and its rest circle's, which it dims. StoryFlow Editor draws it in the hover
 ## text colour.
-@export var pointer_color := Color("#ff8a1f")
+@export var pointer_color := Color("#ff8a1f"):
+	set(value):
+		pointer_color = value
+		queue_redraw()
 ## The space between a leader's end and its label.
-@export var label_gap := 16.0
+@export var label_gap := 16.0:
+	set(value):
+		label_gap = value
+		queue_redraw()
 
 ## Every slot, in the order Play paints those no option takes: slots(6) names all six.
 var _all_slots: Array = WheelLayout.slots(6)
@@ -94,6 +124,9 @@ var _rest_tween: Tween = null
 
 
 func _ready() -> void:
+	# In the Godot editor the Wheel only draws (_draw_preview).
+	if _in_editor():
+		return
 	var none := StyleBoxEmpty.new()
 	for i in _all_slots.size():
 		var segment := Segment.new()
@@ -148,6 +181,12 @@ func highlight(index: int) -> Tween:
 	if _lit < 0:
 		return _rest_later()
 	return _point_at(WheelLayout.slot_angle(_slots[_lit]))
+
+
+## Whether the Wheel runs in the Godot editor, where it only draws [method _draw_preview]. A test overrides it to
+## stand in for the editor.
+func _in_editor() -> bool:
+	return Engine.is_editor_hint()
 
 
 ## Whether the option at [param index] wears the hover look: highlighted, hovered or pressed.
@@ -265,22 +304,41 @@ static func _end(tween: Tween) -> void:
 # =============================================================================
 
 func _draw() -> void:
+	if _in_editor():
+		_draw_preview()
+		return
 	if _slots.is_empty():
 		return
-	for i in _slots.size():
-		var part: Dictionary = _geometry.slots[_slots[i]]
-		var fill := hover_fill if _is_lit(i) else normal_fill
+	_draw_ring(_slots, _is_lit)
+	_draw_pointer()
+
+
+## What the Godot editor shows: the ring at rest with [constant PREVIEW_OPTIONS] options and none lit, for this
+## Control's size and the exports. It sets only the unsaved geometry the drawing reads. The pointer rests, since
+## nothing in the editor moves it, and no label is touched, so the ring shows no text.
+func _draw_preview() -> void:
+	_geometry = WheelLayout.geometry(size.x, size.y, label_gap)
+	_draw_ring(WheelLayout.slots(PREVIEW_OPTIONS), func(_index: int) -> bool: return false)
+	_draw_pointer()
+
+
+## The ring with an option on each of [param slots], in order: each option's segment in the hover fill where
+## [param lit] says so for its index and in the normal fill otherwise, with its shade and its leader; the slots no
+## option takes and the two stretches, each with its shade; the hub; the outer rim, then the inner one.
+func _draw_ring(slots: Array, lit: Callable) -> void:
+	for i in slots.size():
+		var part: Dictionary = _geometry.slots[slots[i]]
+		var fill: Color = hover_fill if lit.call(i) else normal_fill
 		_draw_section(part, fill)
 		draw_colored_polygon(_placed(part.leader), WheelLayout.leader_color(fill))
 	for slot in _all_slots:
-		if not _slots.has(slot):
+		if not slots.has(slot):
 			_draw_section(_geometry.slots[slot], disabled_fill)
 	_draw_section(_geometry.stretches.top, disabled_fill)
 	_draw_section(_geometry.stretches.bottom, disabled_fill)
 	_draw_hub()
 	_draw_rim("outer")
 	_draw_rim("inner")
-	_draw_pointer()
 
 
 ## A segment or a stretch in [param fill], its shade over it: the light, then the shadow.

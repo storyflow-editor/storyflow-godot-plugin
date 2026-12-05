@@ -9,6 +9,8 @@ extends SceneTree
 ## sit beside their segments (section 4.4). Then, with tests/template_test_stub.gd: the options' hit areas, one option,
 ## seven and ten options in a list, keys past the count, the pointer following the highlight (section 4.6), the
 ## colours the list shares with the ring (section 7, item 2) and story text shown as written and collapsed (E13).
+## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
+## redrawing it and nothing else touched.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_wheel.gd
@@ -70,6 +72,24 @@ var viewport: SubViewport
 var scene: PackedScene
 
 
+## The Wheel as the Godot editor runs it, for [method _test_editor_preview]: [method _in_editor] says so, and it notes
+## the fill of each section and the pointer's state each time it draws them.
+class EditorWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd":
+	var fills := []
+	var pointers := []
+
+	func _in_editor() -> bool:
+		return true
+
+	func _draw_section(part: Dictionary, fill: Color) -> void:
+		fills.append(fill)
+		super(part, fill)
+
+	func _draw_pointer() -> void:
+		pointers.append([_angle, _arrow, _circle])
+		super()
+
+
 func _initialize() -> void:
 	await process_frame
 	scene = load(SCENE) as PackedScene
@@ -92,6 +112,7 @@ func _initialize() -> void:
 		await _test_pointer_turns_and_rests()
 		await _test_shared_colours()
 		await _test_story_text()
+		await _test_editor_preview()
 		root.remove_child(viewport)
 		viewport.free()
 		await process_frame
@@ -616,3 +637,78 @@ func _test_story_text() -> void:
 	_check("line breaks and runs of white space collapse to single spaces", line.text == "Mara: One two three four" and line.get_line_count() == 1)
 	_check("in an option's label too", label.text == "Go on." and label.get_line_count() == 1)
 	await _free_stubbed(pair)
+
+
+## The ring the Godot editor shows: the scene's own Wheel, out of the template so no base runs and with no line shown,
+## run as the editor runs it. It draws the six sample options' sections in the normal fill, then the two stretches
+## in the disabled fill, with the pointer at rest. It makes no buttons, connects nothing and leaves its exports and its
+## labels as the scene holds them, so saving the scene in the editor writes the same file. Changing an export the ring
+## draws with redraws it at once, and nothing redraws it while nothing changes.
+func _test_editor_preview() -> void:
+	var ui := scene.instantiate()
+	var wheel: Control = ui.get_node(^"Stage/Options/Wheel")
+	wheel.get_parent().remove_child(wheel)
+	ui.free()
+	var held := _saved(wheel)
+	var exports := {}
+	for property in wheel.get_property_list():
+		if (property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE) != 0 and (property.usage & PROPERTY_USAGE_STORAGE) != 0:
+			exports[property.name] = wheel.get(property.name)
+	wheel.set_script(EditorWheel)
+	for property in exports:
+		wheel.set(property, exports[property])
+	_check("(the stand-in is the scene's Wheel with every saved value)", _saved(wheel) == held)
+	var children := _child_names(wheel)
+	viewport.add_child(wheel)
+	await process_frame
+	await process_frame
+	var normal: Color = wheel.normal_fill
+	var disabled: Color = wheel.disabled_fill
+	var ring := [normal, normal, normal, normal, normal, normal, disabled, disabled]
+	# Entering the tree can draw it more than once: every draw must be the ring.
+	var draws: int = wheel.pointers.size()
+	var drawn := []
+	for i in draws:
+		drawn.append_array(ring)
+	_check("in the Godot editor the Wheel draws six options' sections in the normal fill, then the two stretches in the disabled fill, each time it draws (got %s)" % [wheel.fills],
+		draws > 0 and wheel.fills == drawn)
+	_check("with the pointer at rest in the hub (got %s)" % [wheel.pointers],
+		draws > 0 and wheel.pointers.all(func(state: Array) -> bool: return state == [0.0, 0.0, 0.0]))
+	_check("it makes no buttons (got %s)" % [_child_names(wheel)], _child_names(wheel) == children)
+	_check("and connects nothing", wheel.resized.get_connections().is_empty())
+	_check("and leaves its exports and its labels as the scene holds them", _saved(wheel) == held)
+	for property in ["normal_fill", "hover_fill", "disabled_fill", "hub_color", "rim_color", "pointer_color", "label_gap"]:
+		var was = wheel.get(property)
+		wheel.fills.clear()
+		wheel.set(property, Color("#20a0ff80") if was is Color else was + 4.0)
+		await process_frame
+		_check("changing %s in the Inspector redraws the ring at once" % property, wheel.fills.size() == ring.size())
+		wheel.set(property, was)
+		await process_frame
+	wheel.fills.clear()
+	await process_frame
+	await process_frame
+	_check("nothing redraws it while nothing changes", wheel.fills.is_empty())
+	_check("and its exports and labels are as the scene holds them again", _saved(wheel) == held)
+	viewport.remove_child(wheel)
+	wheel.free()
+	await process_frame
+
+
+## Every saved property of [param node] and of each of its children by path from [param node], the script left out:
+## what saving the scene writes for them.
+func _saved(node: Node) -> Dictionary:
+	var items: Array = [node]
+	items.append_array(node.get_children())
+	var saved := {}
+	for item in items:
+		var values := {}
+		for property in item.get_property_list():
+			if (property.usage & PROPERTY_USAGE_STORAGE) != 0 and property.name != "script":
+				values[property.name] = item.get(property.name)
+		saved[str(node.get_path_to(item))] = values
+	return saved
+
+
+func _child_names(node: Node) -> Array:
+	return node.get_children().map(func(child: Node) -> StringName: return child.name)
