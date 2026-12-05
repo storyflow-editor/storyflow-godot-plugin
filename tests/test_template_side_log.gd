@@ -359,8 +359,9 @@ func _click(at: Vector2) -> void:
 	_button(at, MOUSE_BUTTON_LEFT)
 
 
-## Pushes a press of [param button] at [param at], then its release, as [param pressed] and [param released] ask.
-func _button(at: Vector2, button: MouseButton, pressed := true, released := true) -> void:
+## Pushes a press of [param button] at [param at], then its release, as [param pressed] and [param released] ask,
+## with [param modifier] ("ctrl", "alt", "meta" or "shift") held.
+func _button(at: Vector2, button: MouseButton, pressed := true, released := true, modifier := "") -> void:
 	for down in [true, false]:
 		if (down and not pressed) or (not down and not released):
 			continue
@@ -369,6 +370,8 @@ func _button(at: Vector2, button: MouseButton, pressed := true, released := true
 		event.position = at
 		event.global_position = at
 		event.pressed = down
+		if modifier != "":
+			event.set(modifier + "_pressed", true)
 		viewport.push_input(event)
 
 
@@ -946,6 +949,10 @@ func _test_wheel() -> void:
 	_button(_center(entry), MOUSE_BUTTON_WHEEL_UP)
 	_check("at the log's top the wheel up over an entry does nothing (got %s, highlight %d)" % [bar.value, ui._highlight],
 		bar.value == 0.0 and ui._highlight == 1)
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_UP, true, false, "ctrl")
+	_check("at the log's top Ctrl+wheel up over an entry is left to the game: unhandled, the log and the highlight stay (got %s, highlight %d)"
+		% [bar.value, ui._highlight], not viewport.is_input_handled() and bar.value == 0.0 and ui._highlight == 1)
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_UP, false, true, "ctrl")
 	_move(_center(rows[1]))
 	ui.highlight(1, "keys")
 	_button(_center(rows[1]), MOUSE_BUTTON_WHEEL_UP)
@@ -958,6 +965,12 @@ func _test_wheel() -> void:
 	_button(_center(rows[1]), MOUSE_BUTTON_WHEEL_DOWN)
 	_check("nor the wheel down over that row at the log's end (got %s of %s, highlight %d)" % [bar.value, end, ui._highlight],
 		bar.value == end and ui._highlight == 1)
+	_move(_center(entry))
+	ui.highlight(1, "keys")
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_DOWN, true, false, "ctrl")
+	_check("at the log's end Ctrl+wheel down over an entry is left to the game: unhandled, the log and the highlight stay (got %s of %s, highlight %d)"
+		% [bar.value, end, ui._highlight], not viewport.is_input_handled() and bar.value == end and ui._highlight == 1)
+	_button(_center(entry), MOUSE_BUTTON_WHEEL_DOWN, false, true, "ctrl")
 
 	stub.set_log([_line(1, "Short.")])
 	stub.show_line(Stub.line("Short.", options))
