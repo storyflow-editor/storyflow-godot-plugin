@@ -9,8 +9,8 @@ extends Control
 ## the viewport's shape makes it. The base owns its anchors, position, size and scale: it sizes it to
 ## the viewport's size over s and scales it by s, viewport height / [member reference_height], when
 ## ready and whenever the viewport's size changes. Each font in [member sharp_fonts] is then drawn at
-## the size it has on screen, while the lines of the Stage's text keep their 1080p heights, so the layout
-## in design units is the same at every scale.
+## the size it has on screen, while each line of the Stage's text keeps the height it has at oversampling 1,
+## one pixel to a design unit, so the layout in design units is the same at every scale.
 ##
 ## [b]Back and Leave.[/b] Buttons named Back and Leave, anywhere under the Stage. Back goes back a line
 ## and is hidden, keeping its space, while there is none to go back to. Leave and Escape end the dialogue.
@@ -80,7 +80,7 @@ const BOUND_ROW := &"storyflow_template_option"
 @export var reference_height := 1080.0
 ## Fonts drawn at the size they have on screen. Each gets the Stage's scale times the viewport's final
 ## scale as its oversampling whenever that changes; a FontVariation passes it to its base font. The
-## Stage's text in them keeps its 1080p line heights.
+## Stage's text in them keeps the line heights it has at oversampling 1.
 @export var sharp_fonts: Array[Font] = []
 
 ## The component this template follows. A template reads it (get_dialogue_log() in
@@ -326,10 +326,10 @@ func _apply_scale() -> void:
 
 
 ## Draws [param font] at [param oversampling] and keeps the lines of each font over it in [param texts] as tall as at
-## 1080p at each of their sizes. Godot measures a font at the whole pixel size it draws it, so at another scale each
-## line would come out a little taller or shorter in design units (Rubik 23 is 28 at 1080p and 30 at 720p) and the
-## layout would move. The 1080p heights come from a copy of the font, so the lines another template keeps in it stay
-## as they are.
+## oversampling 1 at each of their sizes. Godot measures a font at the whole pixel size it draws it, so at another
+## oversampling each line would come out a little taller or shorter in design units (Rubik 23 is 28 at 1080p and 30 at
+## 720p) and the layout would move. Those heights come from a copy of the font at oversampling 1, so the lines another
+## template keeps in it stay as they are.
 static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> void:
 	var variation := font as FontVariation
 	if variation:
@@ -342,14 +342,14 @@ static func _oversample(font: Font, oversampling: float, texts: Dictionary) -> v
 	file.oversampling = oversampling
 	if oversampling == 1.0 or not texts.has(file):
 		return
-	var at_1080 := file.duplicate() as FontFile
-	at_1080.oversampling = 1.0
+	var unscaled := file.duplicate() as FontFile
+	unscaled.oversampling = 1.0
 	var server := TextServerManager.get_primary_interface()
 	for used in texts[file]:
 		# Through each font's own entry in the text server: a FontVariation that changes the glyphs, such as a skew,
 		# measures its lines apart from the file's.
 		var rid: RID = (used as Font).get_rids()[0]
-		var reference: RID = _over(used, file, at_1080).get_rids()[0]
+		var reference: RID = _over(used, file, unscaled).get_rids()[0]
 		for size in texts[file][used]:
 			server.font_set_ascent(rid, size, server.font_get_ascent(reference, size))
 			server.font_set_descent(rid, size, server.font_get_descent(reference, size))
@@ -364,9 +364,9 @@ static func _over(font: Font, file: FontFile, copy: FontFile) -> Font:
 	return variation
 
 
-## The fonts the Stage's text is drawn in, with the sizes each is drawn at, by the FontFile under each: the font and size
-## of every Label, Button and RichTextLabel, hidden ones included, since a template copies its rows and entries from
-## hidden ones. {FontFile: {Font: {size: true}}}.
+## The fonts the Stage's text is drawn in, with the sizes each is drawn at, by the FontFile under each: the font and
+## size of every Label, Button and RichTextLabel, hidden ones included, since a template copies its rows and entries
+## from hidden ones. {FontFile: {Font: {size: true}}}.
 func _text_fonts() -> Dictionary:
 	var texts := {}
 	var nodes: Array[Node] = [_stage]
