@@ -18,12 +18,13 @@ extends Control
 ## [b]Back and Leave.[/b] Buttons named Back and Leave, anywhere under the Stage. Back goes back a line
 ## and is hidden, keeping its space, while there is none to go back to. Leave and Escape end the dialogue.
 ##
-## [b]The highlight.[/b] No option is highlighted until the player hovers one or uses the keys or the
-## mouse wheel. The highlight is keyboard focus on the option's row. Hover moves it, and a highlight hover
+## [b]The highlight.[/b] No option is highlighted until the player hovers one or uses the keys, a gamepad or
+## the mouse wheel. The highlight is keyboard focus on the option's row. Hover moves it, and a highlight hover
 ## gave goes when the pointer leaves. A row a new line shows under a still pointer, such as a row a template
 ## keeps from line to line, is not hovered until the pointer moves: its first motion over the row highlights
 ## it, as entering does. Godot can count such a row as hovered with no highlight, so a template shows the
-## highlight from [method _on_highlight_changed] alone, never from a row's own hover or press look. When the
+## highlight from [method _on_highlight_changed] alone, never from a row's own hover or press look. At a dialogue's
+## start a control outside the template that holds the focus lets it go, so the pad never presses it. When the
 ## dialogue ends or the template is freed, the control that had the focus as the dialogue started takes it
 ## back, if it is still in the tree and visible and the focus is now on one of the template's controls or on
 ## nothing. A control the game focused during the dialogue keeps it. While a dialogue runs, keys are read in
@@ -34,9 +35,15 @@ extends Control
 ## the keypad: its digits choose only while NumLock is on, and with NumLock off its 8, 2 and Enter act as
 ## Up, Down and Enter while its other keys are left to the game. Any other key is read as a digit by its
 ## place on the top row, so the digits work on any layout. A key pressed or the wheel turned with Ctrl,
-## Alt or Meta held is left to the game, unhandled; Shift changes nothing. The wheel moves the highlight
-## in _unhandled_input, so a scroll container takes it first. A template that overrides _input or
-## _unhandled_input calls super.
+## Alt or Meta held is left to the game, unhandled; Shift changes nothing. A gamepad goes by the InputMap,
+## where Godot's default puts the D-pad and the left stick on ui_up and ui_down but no button on ui_accept, so
+## the game maps its A there. While a dialogue runs its pad events are read in _input too: ui_up and ui_down
+## move the highlight as Up and Down do, and ui_accept chooses the highlighted option or, with none, goes on
+## from a line that can. Each is marked handled. A button acts on its press and an analog axis once each time
+## it crosses the action's deadzone; a release never acts. ui_accept is ignored in the process frame the
+## dialogue started in, as it may be the press that started it. Every other pad input, ui_cancel, ui_left and
+## ui_right too, is left to the game. The wheel moves the highlight in _unhandled_input, so a scroll container
+## takes it first. A template that overrides _input or _unhandled_input calls super.
 ##
 ## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
 ## ([method can_advance_now]). So that clicks reach the Stage, every Control under it that is not a
@@ -45,8 +52,8 @@ extends Control
 ## [b]Fades.[/b] At each dialogue start the Stage stays clear for [member fade_in_delay], then fades in
 ## linearly over [member fade_in_duration]. Each new or restored line fades the Line in over
 ## [member line_fade] and the options group, the Stage's Options or else its Wheel, over
-## [member options_fade]. While the Stage or the options fade in, the keys, the wheel and clicks leave the
-## options alone and a row taking the focus leaves the highlight where it was; hover still moves it.
+## [member options_fade]. While the Stage or the options fade in, the keys, the pad, the wheel and clicks leave
+## the options alone and a row taking the focus leaves the highlight where it was; hover still moves it.
 ## Escape, Leave and Back still act, and a line without options still goes on. An update of the line on
 ## screen never fades again.
 ##
@@ -77,6 +84,8 @@ const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_di
 ## The keys the dialogue uses besides the digits, by their label. A key with one of these labels is never
 ## read as a digit. Marked handled while a dialogue runs, unless Ctrl, Alt or Meta is held.
 const DIALOGUE_KEYS := [KEY_UP, KEY_DOWN, KEY_ENTER, KEY_KP_ENTER, KEY_F, KEY_SPACE, KEY_ESCAPE]
+## The InputMap actions the dialogue reads from a gamepad. Every other pad input is the game's.
+const PAD_ACTIONS := [&"ui_accept", &"ui_up", &"ui_down"]
 ## The meta of an option row the base has bound, so a row a template keeps from line to line is bound once.
 const BOUND_ROW := &"storyflow_template_option"
 
@@ -86,7 +95,7 @@ const BOUND_ROW := &"storyflow_template_option"
 @export var fade_in_duration := 0.22
 ## Seconds a new or restored line takes to fade in.
 @export var line_fade := 0.12
-## Seconds the options take to fade in, as one group. The keys, the wheel and clicks on them wait for it;
+## Seconds the options take to fade in, as one group. The keys, the pad, the wheel and clicks on them wait for it;
 ## 0 shows them at once.
 @export var options_fade := 0.18
 ## The Stage's height in design units: the Stage is scaled by viewport height / this.
@@ -124,6 +133,11 @@ var _stage_pressed := false
 ## The control that had the focus when the dialogue started, by instance id, 0 for none: [method _hand_back_focus]
 ## gives it the focus back.
 var _focus_before := 0
+## The process frame the dialogue started in, when the pad's ui_accept is ignored: the press may be the one the game
+## started the dialogue with.
+var _start_frame := -1
+## Each pad action an analog axis holds past its deadzone, by "device/action", so an axis acts once per crossing.
+var _axis_held := {}
 var _oversampling := 0.0
 var _stage: Control = null
 var _back_part: BaseButton = null
@@ -498,6 +512,11 @@ func _on_component_started() -> void:
 		return
 	var focused: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	_focus_before = focused.get_instance_id() if focused else 0
+	# A game control keeping the focus would take the pad's ui_accept and move under the dialogue: it gets it back at
+	# the end (_hand_back_focus).
+	if focused and focused != self and not is_ancestor_of(focused):
+		focused.release_focus()
+	_start_frame = Engine.get_process_frames()
 	visible = true
 	_shown_serial = -1
 	highlight(-1, "keys")
@@ -773,6 +792,9 @@ static func _subtitle(state: StoryFlowDialogueState) -> String:
 # =============================================================================
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		_pad_input(event)
+		return
 	var key := event as InputEventKey
 	if key == null or not _active() or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return
@@ -796,6 +818,38 @@ func _input(event: InputEvent) -> void:
 		_move_highlight(-1 if code == KEY_UP else 1)
 	elif _highlight >= 0:
 		choose(_highlight)
+
+
+## A pad event, read by the InputMap actions in [constant PAD_ACTIONS]. A button acts on its press, an axis each time
+## it crosses the action's deadzone; a release never acts. One the dialogue reads is marked handled.
+func _pad_input(event: InputEvent) -> void:
+	var acted: StringName = &""
+	var read := false
+	for action in PAD_ACTIONS:
+		if not InputMap.has_action(action) or not event.is_action(action):
+			continue
+		var pressed := event.is_action_pressed(action, action != &"ui_accept")
+		if event is InputEventJoypadMotion:
+			var held := "%d/%s" % [event.device, action]
+			var was: bool = _axis_held.get(held, false)
+			_axis_held[held] = pressed
+			pressed = pressed and not was
+		# The press the game may have started the dialogue with.
+		if action == &"ui_accept" and Engine.get_process_frames() == _start_frame:
+			continue
+		read = true
+		if pressed:
+			acted = action
+	if not read or not _active():
+		return
+	get_viewport().set_input_as_handled()
+	if acted == &"ui_accept":
+		if _highlight >= 0:
+			choose(_highlight)
+		else:
+			advance()
+	elif acted != &"" and not _options_wait():
+		_move_highlight(-1 if acted == &"ui_up" else 1)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -875,7 +929,7 @@ func _fade_in(item: CanvasItem, duration: float) -> void:
 
 
 ## Whether the options wait for a fade: the Stage's at a dialogue's start or their own. Till both end the keys, the
-## wheel and clicks leave the options alone.
+## pad, the wheel and clicks leave the options alone.
 func _options_wait() -> bool:
 	return _fading(_stage) or _fading(_options_part)
 

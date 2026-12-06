@@ -13,7 +13,10 @@ extends SceneTree
 ## restore nobody announced Back's availability for, a burst of log changes and the template's own tweens. Then rows a
 ## template keeps from line to line: a press on a kept row while the next line's options fade in and the pointer's
 ## first motion over a kept row. Then a press dragged off an option, a press dragged onto another option and a
-## template without its OptionTemplate or the Text in it.
+## template without its OptionTemplate or the Text in it. Last, a gamepad by the InputMap, its A mapped to ui_accept as
+## a game maps it: A and the D-pad, the pad inputs left to the game, the stick's deadzone, the pad while the options or
+## the Stage fade in, the game's focus let go at the start, two dialogues back to back and pad A in the frame a dialogue
+## started.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
@@ -299,6 +302,14 @@ func _initialize() -> void:
 	await _test_press_dragged_off_an_option()
 	await _test_press_dragged_onto_another_option()
 	await _test_missing_option_template()
+	_map_pad()
+	await _test_pad()
+	await _test_pad_leaves_the_game_its_inputs()
+	await _test_pad_stick()
+	await _test_pad_while_the_options_fade()
+	await _test_pad_and_the_games_focus()
+	await _test_back_to_back_focus()
+	await _test_pad_start_frame_guard()
 	root.remove_child(viewport)
 	viewport.free()
 	await process_frame
@@ -970,7 +981,7 @@ func _test_leave_back_and_restart_mid_fade() -> void:
 
 
 ## The template takes the focus for the highlight and gives it back. A control the game focused before the dialogue
-## started has the focus again once the dialogue ends, by Leave and by the story's end, as the component frees the
+## started lets it go at the start and has it again once the dialogue ends, by Leave and by the story's end, as the component frees the
 ## template. So has one when a template the game holds ends and hides, and freeing that template later moves the focus
 ## no more. A control the game focused during the dialogue keeps the focus.
 func _test_focus_hand_back() -> void:
@@ -986,7 +997,7 @@ func _test_focus_hand_back() -> void:
 	var component := _start()
 	var ui := _ui(component)
 	await _settle(ui)
-	_check("the dialogue starts with the focus where the game put it", viewport.gui_get_focus_owner() == game)
+	_check("the dialogue starts with the focus let go by the control the game put it on", viewport.gui_get_focus_owner() == null)
 	_key(KEY_SPACE)
 	_key(KEY_SPACE)
 	await _settle(ui)
@@ -1273,3 +1284,330 @@ func _test_missing_option_template() -> void:
 			viewport.remove_child(node)
 			node.free()
 		await process_frame
+
+
+## The game's own mapping of the pad's A to ui_accept and its B to ui_cancel, as a project maps them: Godot's default
+## InputMap maps neither. The D-pad and the left stick are on ui_up and ui_down by default.
+func _map_pad() -> void:
+	InputMap.action_add_event(&"ui_accept", _pad_event(JOY_BUTTON_A, true))
+	InputMap.action_add_event(&"ui_cancel", _pad_event(JOY_BUTTON_B, true))
+
+
+static func _pad_event(button: JoyButton, down: bool) -> InputEventJoypadButton:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = down
+	event.pressure = 1.0 if down else 0.0
+	return event
+
+
+## No option is highlighted and the focus is on no control.
+func _unlit(ui: Node) -> bool:
+	return ui._highlight < 0 and viewport.gui_get_focus_owner() == null
+
+
+## Pushes a press of the pad's [param button], then its release, as [param pressed] and [param released] ask.
+func _pad(button: JoyButton, pressed := true, released := true) -> void:
+	for down in [true, false]:
+		if (down and not pressed) or (not down and not released):
+			continue
+		viewport.push_input(_pad_event(button, down))
+
+
+## Pushes a motion of the pad's [param axis] to [param value].
+func _stick(axis: JoyAxis, value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.axis = axis
+	event.axis_value = value
+	viewport.push_input(event)
+
+
+## The pad by the InputMap: A (ui_accept) goes on from a line without options and chooses the highlighted option, the
+## D-pad (ui_up, ui_down) moves the highlight as Up and Down do, every pad event the dialogue uses is marked handled
+## and a release never acts. A remap is followed: with A taken off ui_accept, A is the game's.
+func _test_pad() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_pad(JOY_BUTTON_A, true, false)
+	_check("pad A goes on from a line without options", _node(component) == SPEAKER)
+	_check("and is marked handled", viewport.is_input_handled())
+	_pad(JOY_BUTTON_A, false, true)
+	_check("its release does nothing", _node(component) == SPEAKER)
+	_pad(JOY_BUTTON_A)
+	_check("pad A goes on to the options", _node(component) == OPTIONS_3)
+	var three := _option_texts(component)
+	await _settle(ui)
+	_pad(JOY_BUTTON_A)
+	_check("pad A with no highlight does nothing on a line with options", _node(component) == OPTIONS_3 and _unlit(ui))
+	_pad(JOY_BUTTON_DPAD_DOWN, true, false)
+	_check("with no highlight D-pad down highlights the first option", _highlight_is(ui, 0))
+	_check("and is marked handled", viewport.is_input_handled())
+	_pad(JOY_BUTTON_DPAD_DOWN, false, true)
+	_check("its release moves nothing", _highlight_is(ui, 0))
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("D-pad down moves the highlight down", _highlight_is(ui, 1))
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("D-pad down stops at the last option, no wrap", _highlight_is(ui, 2))
+	_pad(JOY_BUTTON_DPAD_UP)
+	_check("D-pad up moves the highlight up", _highlight_is(ui, 1))
+	_pad(JOY_BUTTON_A)
+	_check("pad A chooses the highlighted option", _node(component) == OPTIONS_6 and _last_reply(component) == three[1])
+	var six := _option_texts(component)
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_check("with no highlight D-pad up highlights the last option", _highlight_is(ui, 5))
+	_pad(JOY_BUTTON_DPAD_UP)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_check("D-pad up stops at the first option, no wrap", _highlight_is(ui, 0))
+	var accept := _pad_event(JOY_BUTTON_A, true)
+	for event in InputMap.action_get_events(&"ui_accept"):
+		if event is InputEventJoypadButton:
+			accept = event
+	InputMap.action_erase_event(&"ui_accept", accept)
+	_pad(JOY_BUTTON_A, true, false)
+	_check("with A taken off ui_accept, pad A is left to the game", not viewport.is_input_handled())
+	_pad(JOY_BUTTON_A, false, true)
+	_check("and chooses nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	InputMap.action_add_event(&"ui_accept", accept)
+	_pad(JOY_BUTTON_A)
+	_check("mapped again, pad A chooses the highlighted option", _node(component) == LAST and _last_reply(component) == six[0])
+	await _settle(ui)
+	_pad(JOY_BUTTON_A)
+	_check("pad A goes on from the last line, which ends the dialogue", not component.is_dialogue_active())
+	_pad(JOY_BUTTON_A, true, false)
+	_check("with no dialogue running pad A is left to the game", not viewport.is_input_handled())
+	_pad(JOY_BUTTON_A, false, true)
+	await _dispose(component)
+
+
+## B (ui_cancel, as the game maps it), the D-pad's left and right and the left stick's x axis (ui_left, ui_right) and
+## the pad's other buttons are the game's: left unhandled, acting on nothing.
+func _test_pad_leaves_the_game_its_inputs() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	for button in [[JOY_BUTTON_B, "B"], [JOY_BUTTON_DPAD_LEFT, "D-pad left"], [JOY_BUTTON_DPAD_RIGHT, "D-pad right"], [JOY_BUTTON_X, "X"], [JOY_BUTTON_START, "Start"]]:
+		_pad(button[0], true, false)
+		_check(button[1] + " is left to the game", not viewport.is_input_handled())
+		_pad(button[0], false, true)
+		_check(button[1] + " leaves the dialogue and the highlight alone", component.is_dialogue_active() and _node(component) == OPTIONS_3 and _highlight_is(ui, 0))
+	for value in [-1.0, 1.0, 0.0]:
+		_stick(JOY_AXIS_LEFT_X, value)
+		_check("the left stick's x axis at %s is left to the game" % value, not viewport.is_input_handled() and _highlight_is(ui, 0))
+	await _dispose(component)
+
+
+## An analog stick acts once each time it crosses ui_down's or ui_up's deadzone, never while held past it or on its way
+## back, and every motion of the axis is marked handled.
+func _test_pad_stick() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await _settle(ui)
+	var deadzone := InputMap.action_get_deadzone(&"ui_down")
+	_stick(JOY_AXIS_LEFT_Y, deadzone * 0.5)
+	_check("the stick inside the deadzone moves nothing", _unlit(ui))
+	_check("and is marked handled", viewport.is_input_handled())
+	_stick(JOY_AXIS_LEFT_Y, deadzone + 0.1)
+	_check("the stick past the deadzone down highlights the first option", _highlight_is(ui, 0))
+	for value in [deadzone + 0.2, 1.0, 0.9, deadzone + 0.05]:
+		_stick(JOY_AXIS_LEFT_Y, value)
+	_check("held past it, the stick moves the highlight no more", _highlight_is(ui, 0))
+	_stick(JOY_AXIS_LEFT_Y, deadzone * 0.5)
+	_check("back inside the deadzone it moves nothing", _highlight_is(ui, 0))
+	_stick(JOY_AXIS_LEFT_Y, 1.0)
+	_check("past it again it moves the highlight once more", _highlight_is(ui, 1))
+	_stick(JOY_AXIS_LEFT_Y, 0.0)
+	_stick(JOY_AXIS_LEFT_Y, -1.0)
+	_check("past the deadzone up the stick moves the highlight up", _highlight_is(ui, 0))
+	_stick(JOY_AXIS_LEFT_Y, -0.8)
+	_check("and held there moves it no more", _highlight_is(ui, 0))
+	_stick(JOY_AXIS_LEFT_Y, 0.9)
+	_check("swung straight down past the other deadzone it moves the highlight down", _highlight_is(ui, 1))
+	await _dispose(component)
+
+
+## While the options or the Stage fade in, the pad leaves the options alone, as Enter and the arrows do, while a line
+## without options still goes on.
+func _test_pad_while_the_options_fade() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	component.advance_dialogue()
+	component.advance_dialogue()
+	await process_frame
+	_check("the options line's options fade in", _node(component) == OPTIONS_3 and ui.options.modulate.a < 1.0)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_stick(JOY_AXIS_LEFT_Y, 1.0)
+	_stick(JOY_AXIS_LEFT_Y, 0.0)
+	_check("D-pad down and the stick move nothing while the options fade in", _unlit(ui))
+	_move(_center(ui.rows[1]))
+	_check("hover still highlights an option", _highlight_is(ui, 1))
+	_pad(JOY_BUTTON_DPAD_UP)
+	_check("D-pad up moves nothing while the options fade in", _highlight_is(ui, 1))
+	_pad(JOY_BUTTON_A)
+	_check("pad A chooses nothing while the options fade in", _node(component) == OPTIONS_3)
+	_check("all of that while the options still fade in", ui.options.modulate.a < 1.0)
+	await _dispose(component)
+	var slow := MinimalTemplate.new()
+	slow.fade_in_delay = 60.0
+	var slow_scene := PackedScene.new()
+	slow_scene.pack(slow)
+	slow.free()
+	component = Component.new()
+	component.trace_enabled = false
+	component.dialogue_ui_scene = slow_scene
+	viewport.add_child(component)
+	component.start_dialogue_with_script(project.startup_script)
+	ui = _ui(component)
+	var stage: Control = ui.get_node("Stage")
+	await process_frame
+	_pad(JOY_BUTTON_A)
+	_pad(JOY_BUTTON_A)
+	_check("pad A goes on while the Stage fades in", _node(component) == OPTIONS_3 and ui._fading(stage))
+	for i in 600:
+		await process_frame
+		if not ui._fading(ui.options):
+			break
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("D-pad down moves nothing while the Stage fades in", ui.highlights.is_empty() and viewport.gui_get_focus_owner() == null)
+	ui._finish_fade(stage)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_A)
+	_check("once the Stage is in, the pad chooses", _node(component) == OPTIONS_6)
+	await _dispose(component)
+
+
+## A control of the game that held the focus as the dialogue started lets it go, so the pad's A never presses it and
+## its up and down never move the game's focus under the dialogue. It has the focus back when the dialogue ends.
+func _test_pad_and_the_games_focus() -> void:
+	var game := Button.new()
+	game.text = "Talk"
+	game.position = Vector2(1600, 300)
+	viewport.add_child(game)
+	var below := Button.new()
+	below.text = "Map"
+	below.position = Vector2(1600, 400)
+	viewport.add_child(below)
+	var presses := [0]
+	game.pressed.connect(func() -> void: presses[0] += 1)
+	game.grab_focus()
+	var component := _start()
+	var ui := _ui(component)
+	_check("at the start the game's control lets the focus go", viewport.gui_get_focus_owner() == null)
+	await _settle(ui)
+	_pad(JOY_BUTTON_A)
+	_check("pad A goes on and never presses the game's control", _node(component) == SPEAKER and presses[0] == 0)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("D-pad down moves no focus of the game's", viewport.gui_get_focus_owner() == null)
+	_pad(JOY_BUTTON_A)
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("the highlight takes the focus", _highlight_is(ui, 0))
+	_key(KEY_ESCAPE)
+	await process_frame
+	_check("the dialogue's end gives the focus back to the game's control", not is_instance_valid(ui) and viewport.gui_get_focus_owner() == game)
+	_check("which the pad never pressed", presses[0] == 0)
+	await _dispose(component)
+	for node in [game, below]:
+		viewport.remove_child(node)
+		node.free()
+
+
+## Two dialogues back to back, the second started from a dialogue_ended handler, end as they did before the start let
+## the game's focus go: the game's control has the focus once the first template is gone, and keyed options in the
+## second leave it on no control at the second's end (the parked limit).
+func _test_back_to_back_focus() -> void:
+	var game := Button.new()
+	game.text = "Talk"
+	game.position = Vector2(1600, 300)
+	viewport.add_child(game)
+	var presses := [0]
+	game.pressed.connect(func() -> void: presses[0] += 1)
+	game.grab_focus()
+	var component := Component.new()
+	component.trace_enabled = false
+	component.dialogue_ui_scene = template_scene
+	viewport.add_child(component)
+	component.dialogue_ended.connect(func() -> void: component.start_dialogue_with_script(project.startup_script), CONNECT_ONE_SHOT)
+	component.start_dialogue_with_script(project.startup_script)
+	var ui := _ui(component)
+	await _settle(ui)
+	_key(KEY_SPACE)
+	_key(KEY_SPACE)
+	await _settle(ui)
+	_key(KEY_DOWN)
+	_key(KEY_ESCAPE)
+	var second := _ui(component)
+	_check("a dialogue_ended handler starts the next dialogue", component.is_dialogue_active() and second != ui)
+	await process_frame
+	_check("back to back, the game's control has the focus once the first template is gone, as before",
+		not is_instance_valid(ui) and viewport.gui_get_focus_owner() == game)
+	await _settle(second)
+	_key(KEY_SPACE)
+	_pad(JOY_BUTTON_A)
+	_check("pad A in the second dialogue never presses the game's control, which has the focus", presses[0] == 0)
+	# Pad A went on to the options, or Space does.
+	_key(KEY_SPACE)
+	await _settle(second)
+	_key(KEY_DOWN)
+	_key(KEY_ESCAPE)
+	await process_frame
+	_check("keyed options in the second leave the focus on no control at its end, as before (the parked limit)",
+		not component.is_dialogue_active() and viewport.gui_get_focus_owner() == null)
+	await _dispose(component)
+	viewport.remove_child(game)
+	game.free()
+
+
+## A game that starts a dialogue from the pad's A in its own _input, on a node Godot reaches before the template,
+## starts it with that press. The template ignores pad A in the process frame the dialogue started in, so that press
+## neither goes on nor chooses; the next frame's does.
+class PadStarter extends Node:
+	var stub: Node
+	var said: Object
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventJoypadButton and event.pressed and event.is_action_pressed(&"ui_accept") and not stub.active:
+			stub.start()
+			stub.show_line(said)
+
+
+func _test_pad_start_frame_guard() -> void:
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	stub.active = false
+	var ui := template_scene.instantiate()
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	var starter := PadStarter.new()
+	starter.stub = stub
+	starter.said = Stub.line("A line.")
+	# Added after the template, so Godot reaches its _input first.
+	viewport.add_child(starter)
+	await process_frame
+	_pad(JOY_BUTTON_A)
+	_check("the game's _input starts the dialogue with pad A", stub.active and ui.shown.back() == ["new", "A line."])
+	_check("the template ignores that press: the line does not go on", stub.calls.is_empty())
+	_pad(JOY_BUTTON_A)
+	_check("nor does a second press in the same frame", stub.calls.is_empty())
+	_key(KEY_SPACE)
+	_check("Space in that frame still goes on", stub.calls == [["advance"]])
+	stub.show_line(Stub.line("Pick one.", ["A.", "B."]))
+	await process_frame
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_A)
+	_check("a frame later pad A chooses", stub.calls.back() == ["choose", "option-1"])
+	for node in [starter, ui, stub]:
+		viewport.remove_child(node)
+		node.free()

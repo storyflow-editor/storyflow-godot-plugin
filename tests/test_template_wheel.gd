@@ -11,8 +11,8 @@ extends SceneTree
 ## past the count, the pointer following the highlight (section 4.6), the pointer where the highlight has it at once
 ## on a second initialize, a label_gap changed at run time, a press dragged off its segment and the colours the list
 ## shares with the ring (section 7, item 2). Then three restyles the template still takes (a row box that takes no
-## fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all) and story text shown as
-## written and collapsed (E13).
+## fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all), story text shown as
+## written and collapsed (E13) and a gamepad's D-pad going through the ring's options by index.
 ## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
 ## redrawing it and nothing else touched.
 ##
@@ -147,6 +147,7 @@ func _initialize() -> void:
 		await _test_label_settings_colours()
 		await _test_missing_option_template()
 		await _test_story_text()
+		await _test_pad()
 		await _test_editor_preview()
 		root.remove_child(viewport)
 		viewport.free()
@@ -1001,3 +1002,47 @@ func _saved(node: Node) -> Dictionary:
 
 func _child_names(node: Node) -> Array:
 	return node.get_children().map(func(child: Node) -> StringName: return child.name)
+
+
+## The pad on the ring, with A on ui_accept as a game maps it: D-pad down goes through the options by index from the
+## first to the sixth, the last one lit and focused, and A chooses it. From none, D-pad up takes the last option.
+func _test_pad() -> void:
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	InputMap.action_add_event(&"ui_accept", accept)
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Pick one.", ["A.", "B.", "C.", "D.", "E.", "F."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	var lit := []
+	for i in 6:
+		_pad(JOY_BUTTON_DPAD_DOWN)
+		lit.append(_lit_options(wheel))
+	_check("D-pad down goes through the six options in order (got %s)" % [lit], lit == [[0], [1], [2], [3], [4], [5]])
+	_check("the sixth option's segment has the focus", viewport.gui_get_focus_owner() == _part(ui, "Option6"))
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_check("D-pad down stays on the last option", _lit_options(wheel) == [5])
+	_pad(JOY_BUTTON_A)
+	_check("pad A chooses the sixth option", stub.calls == [["choose", "option-6"]])
+	stub.show_line(Stub.line("Pick again.", ["G.", "H.", "I.", "J.", "K."]))
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_UP)
+	_check("with none lit D-pad up lights the last of five options", _lit_options(wheel) == [4])
+	_pad(JOY_BUTTON_A)
+	_check("which pad A chooses", stub.calls == [["choose", "option-6"], ["choose", "option-5"]])
+	await _free_stubbed(pair)
+	InputMap.action_erase_event(&"ui_accept", accept)
+
+
+## Pushes a press of the pad's [param button], then its release.
+func _pad(button: JoyButton) -> void:
+	for down in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = button
+		event.pressed = down
+		event.pressure = 1.0 if down else 0.0
+		viewport.push_input(event)
