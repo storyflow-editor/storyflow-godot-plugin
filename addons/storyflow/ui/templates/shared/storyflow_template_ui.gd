@@ -36,8 +36,9 @@ extends Control
 ## Up, Down and Enter while its other keys are left to the game. Any other key is read as a digit by its
 ## place on the top row, so the digits work on any layout. A key pressed or the wheel turned with Ctrl,
 ## Alt or Meta held is left to the game, unhandled; Shift changes nothing. A gamepad goes by the InputMap,
-## where Godot's default puts the D-pad and the left stick on ui_up and ui_down but no button on ui_accept, so
-## the game maps its A there. While a dialogue runs its pad events are read in _input too: ui_up and ui_down
+## where Godot's default puts the D-pad and the left stick on ui_up and ui_down. While ui_accept holds no pad
+## button, as by default, the pad's A (its south button) is ui_accept too; a game that maps a pad button there
+## gets that button alone. While a dialogue runs its pad events are read in _input too: ui_up and ui_down
 ## move the highlight as Up and Down do, and ui_accept chooses the highlighted option or, with none, goes on
 ## from a line that can. Each is marked handled. A button acts on its press and an analog axis once each time
 ## it crosses the action's deadzone; a release never acts. ui_accept is ignored in the process frame the
@@ -826,9 +827,10 @@ func _pad_input(event: InputEvent) -> void:
 	var acted: StringName = &""
 	var read := false
 	for action in PAD_ACTIONS:
-		if not InputMap.has_action(action) or not event.is_action(action):
+		var south: bool = action == &"ui_accept" and _south_accepts(event)
+		if not south and (not InputMap.has_action(action) or not event.is_action(action)):
 			continue
-		var pressed := event.is_action_pressed(action, action != &"ui_accept")
+		var pressed: bool = event.pressed if south else event.is_action_pressed(action, action != &"ui_accept")
 		if event is InputEventJoypadMotion:
 			var held := "%d/%s" % [event.device, action]
 			var was: bool = _axis_held.get(held, false)
@@ -850,6 +852,17 @@ func _pad_input(event: InputEvent) -> void:
 			advance()
 	elif acted != &"" and not _options_wait():
 		_move_highlight(-1 if acted == &"ui_up" else 1)
+
+
+## Whether [param event] is the pad's south button (A) standing in for ui_accept, which it does only while ui_accept
+## holds no pad button, as in Godot's default InputMap.
+static func _south_accepts(event: InputEvent) -> bool:
+	var button := event as InputEventJoypadButton
+	if button == null or button.button_index != JOY_BUTTON_A:
+		return false
+	if not InputMap.has_action(&"ui_accept"):
+		return true
+	return not InputMap.action_get_events(&"ui_accept").any(func(mapped: InputEvent) -> bool: return mapped is InputEventJoypadButton)
 
 
 func _unhandled_input(event: InputEvent) -> void:

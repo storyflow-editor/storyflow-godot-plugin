@@ -13,10 +13,10 @@ extends SceneTree
 ## restore nobody announced Back's availability for, a burst of log changes and the template's own tweens. Then rows a
 ## template keeps from line to line: a press on a kept row while the next line's options fade in and the pointer's
 ## first motion over a kept row. Then a press dragged off an option, a press dragged onto another option and a
-## template without its OptionTemplate or the Text in it. Last, a gamepad by the InputMap, its A mapped to ui_accept as
-## a game maps it: A and the D-pad, the pad inputs left to the game, the stick's deadzone, the pad while the options or
-## the Stage fade in, the game's focus let go at the start, two dialogues back to back and pad A in the frame a dialogue
-## started.
+## template without its OptionTemplate or the Text in it. Last, a gamepad: its A as accept while ui_accept holds no pad
+## button and not once another is mapped there. Then, its A mapped to ui_accept as a game maps it: A and the D-pad,
+## the pad inputs left to the game, the stick's deadzone, the pad while the options or the Stage fade in, the game's
+## focus let go at the start, two dialogues back to back and pad A in the frame a dialogue started.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_base.gd
@@ -302,6 +302,7 @@ func _initialize() -> void:
 	await _test_press_dragged_off_an_option()
 	await _test_press_dragged_onto_another_option()
 	await _test_missing_option_template()
+	await _test_pad_a_unmapped()
 	_map_pad()
 	await _test_pad()
 	await _test_pad_leaves_the_game_its_inputs()
@@ -1322,6 +1323,47 @@ func _stick(axis: JoyAxis, value: float) -> void:
 	viewport.push_input(event)
 
 
+## In a project whose ui_accept holds no pad button, as Godot's default InputMap, the pad's A is accept too: it goes
+## on from a line and chooses the highlighted option, while B stays the game's. A project that maps a pad button to
+## ui_accept gets that button alone: A then does nothing and the mapped button acts.
+func _test_pad_a_unmapped() -> void:
+	var mapped := InputMap.action_get_events(&"ui_accept").filter(func(event): return event is InputEventJoypadButton)
+	_check("Godot's default ui_accept holds no pad button", mapped.is_empty())
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_pad(JOY_BUTTON_A, true, false)
+	_check("unmapped, pad A goes on from a line without options", _node(component) == SPEAKER)
+	_check("and is marked handled", viewport.is_input_handled())
+	_pad(JOY_BUTTON_A, false, true)
+	_check("its release does nothing", _node(component) == SPEAKER)
+	_pad(JOY_BUTTON_B, true, false)
+	_check("unmapped, B is still left to the game", not viewport.is_input_handled())
+	_pad(JOY_BUTTON_B, false, true)
+	_pad(JOY_BUTTON_A)
+	var three := _option_texts(component)
+	await _settle(ui)
+	_pad(JOY_BUTTON_A)
+	_check("unmapped, pad A with no highlight does nothing on a line with options", _node(component) == OPTIONS_3)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_A)
+	_check("unmapped, pad A chooses the highlighted option", _node(component) == OPTIONS_6 and _last_reply(component) == three[1])
+	var six := _option_texts(component)
+	var other := _pad_event(JOY_BUTTON_X, true)
+	InputMap.action_add_event(&"ui_accept", other)
+	await _settle(ui)
+	_pad(JOY_BUTTON_DPAD_DOWN)
+	_pad(JOY_BUTTON_A, true, false)
+	_check("with X mapped to ui_accept, pad A is left to the game", not viewport.is_input_handled())
+	_pad(JOY_BUTTON_A, false, true)
+	_check("and chooses nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	_pad(JOY_BUTTON_X)
+	_check("while X chooses the highlighted option", _node(component) == LAST and _last_reply(component) == six[0])
+	InputMap.action_erase_event(&"ui_accept", other)
+	await _dispose(component)
+
+
 ## The pad by the InputMap: A (ui_accept) goes on from a line without options and chooses the highlighted option, the
 ## D-pad (ui_up, ui_down) moves the highlight as Up and Down do, every pad event the dialogue uses is marked handled
 ## and a release never acts. A remap is followed: with A taken off ui_accept, A is the game's.
@@ -1369,10 +1411,13 @@ func _test_pad() -> void:
 		if event is InputEventJoypadButton:
 			accept = event
 	InputMap.action_erase_event(&"ui_accept", accept)
+	var other := _pad_event(JOY_BUTTON_X, true)
+	InputMap.action_add_event(&"ui_accept", other)
 	_pad(JOY_BUTTON_A, true, false)
-	_check("with A taken off ui_accept, pad A is left to the game", not viewport.is_input_handled())
+	_check("with X in A's place on ui_accept, pad A is left to the game", not viewport.is_input_handled())
 	_pad(JOY_BUTTON_A, false, true)
 	_check("and chooses nothing", _node(component) == OPTIONS_6 and _highlight_is(ui, 0))
+	InputMap.action_erase_event(&"ui_accept", other)
 	InputMap.action_add_event(&"ui_accept", accept)
 	_pad(JOY_BUTTON_A)
 	_check("mapped again, pad A chooses the highlighted option", _node(component) == LAST and _last_reply(component) == six[0])
