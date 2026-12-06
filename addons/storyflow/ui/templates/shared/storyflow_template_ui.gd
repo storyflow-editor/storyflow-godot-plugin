@@ -41,10 +41,11 @@ extends Control
 ## gets that button alone. While a dialogue runs its pad events are read in _input too: ui_up and ui_down
 ## move the highlight as Up and Down do, and ui_accept chooses the highlighted option or, with none, goes on
 ## from a line that can. Each is marked handled. A button acts on its press and an analog axis once each time
-## it crosses the action's deadzone; a release never acts. ui_accept is ignored in the process frame the
-## dialogue started in, as it may be the press that started it. Every other pad input, ui_cancel, ui_left and
-## ui_right too, is left to the game. The wheel moves the highlight in _unhandled_input, so a scroll container
-## takes it first. A template that overrides _input or _unhandled_input calls super.
+## it crosses the action's deadzone, a stick held past it as the dialogue starts only once it crosses again; a
+## release never acts. ui_accept is ignored and left unhandled in the process frame the dialogue started in, as it
+## may be the press that started it. Every other pad input, ui_cancel, ui_left and ui_right too, is left to the
+## game. The wheel moves the highlight in _unhandled_input, so a scroll container takes it first. A template that
+## overrides _input or _unhandled_input calls super.
 ##
 ## [b]Clicks.[/b] A click on the Stage that lands on no button goes on from a line that can
 ## ([method can_advance_now]). So that clicks reach the Stage, every Control under it that is not a
@@ -518,6 +519,7 @@ func _on_component_started() -> void:
 	if focused and focused != self and not is_ancestor_of(focused):
 		focused.release_focus()
 	_start_frame = Engine.get_process_frames()
+	_seed_axes()
 	visible = true
 	_shown_serial = -1
 	highlight(-1, "keys")
@@ -862,7 +864,34 @@ static func _south_accepts(event: InputEvent) -> bool:
 		return false
 	if not InputMap.has_action(&"ui_accept"):
 		return true
-	return not InputMap.action_get_events(&"ui_accept").any(func(mapped: InputEvent) -> bool: return mapped is InputEventJoypadButton)
+	for mapped in InputMap.action_get_events(&"ui_accept"):
+		if mapped is InputEventJoypadButton:
+			return false
+	return true
+
+
+## Marks each pad action an axis of a connected pad already holds past its deadzone, from where Input has the axis,
+## so a stick held as the dialogue starts acts only once it crosses again: a template made at the start never saw it
+## cross.
+func _seed_axes() -> void:
+	for device in _joypads():
+		for action in PAD_ACTIONS:
+			if not InputMap.has_action(action):
+				continue
+			var held := false
+			for mapped in InputMap.action_get_events(action):
+				var motion := mapped as InputEventJoypadMotion
+				if motion == null or (motion.device != -1 and motion.device != device):
+					continue
+				var value := Input.get_joy_axis(device, motion.axis)
+				var past := absf(value) >= InputMap.action_get_deadzone(action)
+				held = held or (past and signf(value) == signf(motion.axis_value))
+			_axis_held["%d/%s" % [device, action]] = held
+
+
+## The connected pads' devices. A test overrides it to stand in for a pad.
+func _joypads() -> Array:
+	return Input.get_connected_joypads()
 
 
 func _unhandled_input(event: InputEvent) -> void:
