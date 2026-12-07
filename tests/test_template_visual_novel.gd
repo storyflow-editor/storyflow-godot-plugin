@@ -10,9 +10,10 @@ extends SceneTree
 ## Then, with tests/template_test_stub.gd and made-up pictures: the Background covering the stage; the Portrait
 ## contained in its square and standing on its bottom edge, gone for narration and for a speaker without a picture; the
 ## box and the name plate; story text that looks like markup, line breaks, text blocks, a long word, the wrap at
-## W - 156 and the cut after seven lines (Review Focus 2, E13); the Continue by the line (E11); the rows' looks and icons
-## (E9, E10); the Line showing at once while the options fade in (E12). Last, seven lines on a 720p stage and the parts
-## on a 4:3 stage and on one narrower than the options' list.
+## W - 156 and the cut after seven lines (Review Focus 2, E13); the Continue by the line (E11); the rows' looks inside
+## the box under the Line, with no icon (E10); the box growing upward for more options than its 300 hold; the Line
+## showing at once while the options fade in (E12). Last, seven lines on a 720p stage and the parts on a 4:3 stage and
+## on one narrower than the options' column.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_visual_novel.gd
@@ -32,8 +33,7 @@ const SPEAKER := "0dc413f68bdc4bc29f42dbce73719fdd"
 const OPTIONS_3 := "3b13255852244761b557e85c684c5198"
 const OPTIONS_6 := "82444aa3015e4e529f6e88441314c307"
 const LAST := "a39ca5eb08c94383b689b035e2a3eb7e"
-## A point of the 1920x1080 stage above the box and left of the Portrait and the options: nothing but the Stage
-## takes the mouse there.
+## A point of the 1920x1080 stage above the box and left of the Portrait: nothing but the Stage takes the mouse there.
 const EMPTY := Vector2(240, 300)
 
 ## The parts the parity contract measures for the Visual Novel (tests/ui-parity/parity-contract.json in the editor's
@@ -42,24 +42,33 @@ const PARTS := ["Background", "Portrait", "TextBox", "Speaker", "Line", "Options
 	"Option5", "Option6", "Continue", "Back", "Leave"]
 ## Boxes sized by their text, held to 4 du. Every other part is held to 2.
 const TEXT_SIZED := ["Speaker", "Line"]
-## The sheet's section 6 at 1920x1080, with Leave under Back in the box's right column (E7).
+## StoryFlow Editor's capture at 1920x1080, with Leave under Back in the box's right column (E7). The box keeps its 300
+## while what it holds fits and grows upward for more: the options sit in a column 900 wide under the Line, 14 below
+## it, left aligned with it.
 const STAGE := Rect2(0, 0, 1920, 1080)
 const PORTRAIT := Rect2(447, 54, 1026, 1026)
 const TEXT_BOX := Rect2(0, 780, 1920, 300)
-const LINE := Rect2(48, 808, 1768, 244)
+const LINE := Rect2(48, 808, 1768, 34)
 const MARA := Rect2(48, 758, 101, 44)
 const REN := Rect2(48, 758, 87, 44)
 const BACK := Rect2(1840, 808, 32, 32)
 const LEAVE := Rect2(1840, 856, 32, 32)
 const CONTINUE := Rect2(1840, 1020, 32, 32)
-const THREE := {"Options": Rect2(580, 604, 760, 130), "Option1": Rect2(580, 604, 760, 40), "Option2": Rect2(580, 649, 760, 40),
-	"Option3": Rect2(580, 694, 760, 40)}
-const SIX := {"Options": Rect2(580, 469, 760, 265), "Option1": Rect2(580, 469, 760, 40), "Option2": Rect2(580, 514, 760, 40),
-	"Option3": Rect2(580, 559, 760, 40), "Option4": Rect2(580, 604, 760, 40), "Option5": Rect2(580, 649, 760, 40),
-	"Option6": Rect2(580, 694, 760, 40)}
-## The option rows' fills (section 3): normal, then hover, which pressed (E10) and the highlight (section 7 item 16) share.
-const ROW_FILL := Color("#8291a266")
-const ROW_LIT := Color("#8291a2a6")
+const THREE := {"Options": Rect2(48, 856, 900, 128), "Option1": Rect2(48, 856, 900, 40), "Option2": Rect2(48, 900, 900, 40),
+	"Option3": Rect2(48, 944, 900, 40)}
+## Six options grow the box 64 upward, the plate, the Line, Back and Leave with it.
+const SIX_FRAME := {"TextBox": Rect2(0, 716, 1920, 364), "Speaker": Rect2(48, 694, 101, 44), "Line": Rect2(48, 744, 1768, 34),
+	"Back": Rect2(1840, 744, 32, 32), "Leave": Rect2(1840, 792, 32, 32)}
+const SIX := {"Options": Rect2(48, 792, 900, 260), "Option1": Rect2(48, 792, 900, 40), "Option2": Rect2(48, 836, 900, 40),
+	"Option3": Rect2(48, 880, 900, 40), "Option4": Rect2(48, 924, 900, 40), "Option5": Rect2(48, 968, 900, 40),
+	"Option6": Rect2(48, 1012, 900, 40)}
+## The option rows' fills: normal, then hover, which the highlight (section 7 item 16) shares, then pressed.
+const ROW_FILL := Color("#ffffff12")
+const ROW_LIT := Color("#e2b04a")
+const ROW_PRESSED := Color("#c99a3c")
+## The rows' text colours: normal, then on a highlighted or pressed row.
+const ROW_TEXT := Color("#f2f4f8")
+const ROW_LIT_TEXT := Color("#14171c")
 ## A line of the Line's text, as Play's line box makes it (section 0.2).
 const LINE_HEIGHT := 34.0
 ## Where the Line wraps on the 1920 stage: W - 156, 4 short of its box (section 3).
@@ -276,7 +285,7 @@ func _check_parts(ui: Node, state: String, want: Dictionary) -> void:
 
 func _with(parts: Dictionary, more: Dictionary) -> Dictionary:
 	var all := parts.duplicate()
-	all.merge(more)
+	all.merge(more, true)
 	return all
 
 
@@ -356,6 +365,22 @@ func _fills(ui: Node) -> Array:
 	return fills
 
 
+## The colour each option row's text draws in now, Option1 first.
+func _inks(ui: Node) -> Array:
+	var inks := []
+	var index := 1
+	while _part(ui, "Option%d" % index):
+		var text := _inner(_part(ui, "Option%d" % index), "Label") as Label
+		inks.append(text.label_settings.font_color if text and text.label_settings else Color.TRANSPARENT)
+		index += 1
+	return inks
+
+
+## Whether [param colors] are [param want], each nearly equal.
+func _same(colors: Array, want: Array) -> bool:
+	return colors.size() == want.size() and range(want.size()).all(func(i: int) -> bool: return colors[i].is_equal_approx(want[i]))
+
+
 ## The text of the newest reply in [param component]'s log, the option the last choice took.
 func _last_reply(component: Node) -> String:
 	var replies: Array = component.get_dialogue_log().filter(func(entry): return entry.kind == "reply")
@@ -412,6 +437,9 @@ func _test_parity_walk() -> void:
 	_check("a click on the Continue goes on to the three options", _node(component) == OPTIONS_3)
 	await _settle(ui)
 	_check_parts(ui, "options-3", _with(_with(frame, THREE), {"Speaker": MARA, "Back": BACK}))
+	_check("options-3: the rows draw the normal fill in the normal text colour (got %s, %s)" % [_fills(ui), _inks(ui)],
+		_fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL))
+		and _inks(ui).all(func(ink: Color) -> bool: return ink.is_equal_approx(ROW_TEXT)))
 	_check("options-3: the Line reads Mara's question", line.text == "So, what now?")
 	_check("options-3: the rows read the options in order",
 		_row_texts(ui) == ["Tell me what happened.", "I brought what you asked for.", "We should leave before dark."])
@@ -421,12 +449,12 @@ func _test_parity_walk() -> void:
 	_click(_center(_part(ui, "Option1")))
 	_check("a click on Option1 chooses it", _node(component) == OPTIONS_6)
 	await _settle(ui)
-	_check_parts(ui, "options-6", _with(_with(frame, SIX), {"Speaker": MARA, "Back": BACK}))
+	_check_parts(ui, "options-6", _with(_with(frame, SIX), SIX_FRAME))
 	_check("options-6: the Line reads Mara's warning", line.text == "Then choose carefully.")
 	_check("options-6: the rows read the options in order",
 		_row_texts(ui) == ["Stay here.", "Head for the river.", "Ask about the letter.", "Check the door.", "Wait for Ren.", "Say nothing."])
 	# The click left the pointer where Option1 was. The next line keeps that row, which Godot still counts as hovered
-	# though the six rows hang it higher, and puts its new Option4 under the pointer.
+	# though the grown box hangs it higher, and puts the gap under Option2 under the pointer.
 	_check("options-6: with the pointer where the click left it, every row draws the normal fill and none is highlighted (got %s, highlight %d)"
 		% [_fills(ui), ui._highlight],
 		_fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)) and ui._highlight == -1)
@@ -436,6 +464,8 @@ func _test_parity_walk() -> void:
 		% [_fills(ui), ui._highlight],
 		ui._highlight == 0 and first.has_focus() and _fill(first).is_equal_approx(ROW_LIT)
 		and _fills(ui).slice(1).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)))
+	_check("and dark text on it alone (got %s)" % [_inks(ui)], _inks(ui)[0].is_equal_approx(ROW_LIT_TEXT)
+		and _inks(ui).slice(1).all(func(ink: Color) -> bool: return ink.is_equal_approx(ROW_TEXT)))
 	_key(KEY_ENTER)
 	_check("Enter then chooses it", _node(component) == LAST and _last_reply(component) == "Stay here.")
 	await _settle(ui)
@@ -445,7 +475,7 @@ func _test_parity_walk() -> void:
 	_click(_center(_part(ui, "Back")))
 	_check("a click on Back goes back to the six options", _node(component) == OPTIONS_6)
 	await _settle(ui)
-	_check_parts(ui, "back", _with(_with(frame, SIX), {"Speaker": MARA, "Back": BACK}))
+	_check_parts(ui, "back", _with(_with(frame, SIX), SIX_FRAME))
 	_check("back: the Line reads Mara's warning again", line.text == "Then choose carefully.")
 
 	_click(_center(_part(ui, "Leave")))
@@ -573,8 +603,8 @@ func _test_box_and_plate() -> void:
 ## holds the same keys, and so do the rows and the name. The Line is Rubik-Regular 29 in #f2f4f8, 34 a line with the
 ## first baseline at y 835 as in Play. It keeps line breaks and runs of spaces, then each text block on a line of its
 ## own; an empty one takes none. It wraps 4 short of its box, at W - 156: a word 1764 wide fits on one line, one a
-## little wider breaks. A 300-character word breaks onto several lines inside the box. Seven lines show and the rest
-## are cut, the Line keeping its box.
+## little wider breaks. A 300-character word breaks onto several lines inside the box, the Line as tall as they are.
+## Seven lines show and the rest are cut, the Line as tall as the seven and the box keeping its 300.
 func _test_line_text() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
@@ -648,13 +678,18 @@ func _test_line_text() -> void:
 	_check("a 300-character word shows whole", line.text == word)
 	_check("and breaks onto several lines, every one of them shown (got %d of %d)" % [line.get_visible_line_count(), line.get_line_count()],
 		line.get_line_count() > 1 and line.get_visible_line_count() == line.get_line_count())
-	_check("inside the Line's box (got %s)" % _format(line.get_global_rect()), _near(line.get_global_rect(), LINE, 0.01))
+	_check("inside the box, the Line as tall as its lines (got %s)" % _format(line.get_global_rect()),
+		_near(line.get_global_rect(), Rect2(LINE.position, Vector2(LINE.size.x, LINE_HEIGHT * line.get_line_count())), 0.01)
+		and _near(_part(ui, "TextBox").get_global_rect(), TEXT_BOX, 0.01))
 
 	stub.show_line(Stub.line(_lines(9)))
 	await _settle(ui)
 	_check("a nine-line text shows seven lines and cuts the rest (got %d of %d)" % [line.get_visible_line_count(), line.get_line_count()],
 		line.get_line_count() == 9 and line.get_visible_line_count() == 7)
-	_check("the Line keeping its box (got %s)" % _format(line.get_global_rect()), _near(line.get_global_rect(), LINE, 0.01))
+	_check("the Line as tall as the seven and the box keeping its 300 (got %s, %s)"
+		% [_format(line.get_global_rect()), _format(_part(ui, "TextBox").get_global_rect())],
+		_near(line.get_global_rect(), Rect2(48, 808, 1768, 7 * LINE_HEIGHT), 0.01)
+		and _near(_part(ui, "TextBox").get_global_rect(), TEXT_BOX, 0.01))
 	await _free_stubbed(pair)
 
 
@@ -711,18 +746,18 @@ func _test_continue() -> void:
 	await _free_stubbed(pair)
 
 
-## Section 3's rows: 760 wide and 40 tall, 5 apart, in a list whose bottom stays at y 734 as it grows upward. Each
-## draws #8291a266 with corner radius 2 until the pointer, the highlight (section 7 item 16) or a press (E10) light it
-## with #8291a2a6, with nothing drawn over the highlighted row. The icon is option-icon.png, 20x20 at x 12, centred and
-## never stretched (E9). The label, the option's text with its white space collapsed (section 7 item 5), is
-## Rubik-Regular 23 in #fcfdfe from x 40 to 12 short of the row's right edge, centred, 27 a line: a long option wraps
-## and grows its row to 54. A press dragged off its row leaves every row unlit.
+## The rows, inside the box under the Line: 900 wide and 40 tall, 4 apart, in a column 14 under the Line and left
+## aligned with it. Each draws #ffffff12 with corner radius 2 and no border until the pointer or the highlight (section 7
+## item 16) light it with the gold #e2b04a, with nothing drawn over the highlighted row; a press draws #c99a3c (E10). No
+## icon. The label, the option's text with its white space collapsed (section 7 item 5), is Rubik-Regular 24 in #f2f4f8,
+## #14171c on a lit row, from 16 in to 16 short of the row's right edge, centred: a long option wraps and grows its row.
+## A press dragged off its row leaves every row unlit.
 func _test_rows() -> void:
 	var pair := _stubbed()
 	var stub: Node = pair[0]
 	var ui: Node = pair[1]
 	_move(EMPTY)
-	var long := "I brought what you asked for, though it cost me far more than I want to say out loud to anyone here."
+	var long := "I brought what you asked for, though it cost me far more than I want to say out loud to anyone here, and more."
 	stub.show_line(Stub.line("Pick one.", ["A.", long, "  C.\n  "]))
 	await _settle(ui)
 	var rows := [_part(ui, "Option1"), _part(ui, "Option2"), _part(ui, "Option3")]
@@ -732,47 +767,46 @@ func _test_rows() -> void:
 		return
 	_check("the rows draw the normal fill, rounded by 2", rows.all(func(row): return _fill(row).is_equal_approx(ROW_FILL))
 		and _flat(rows[0].get_theme_stylebox("normal"), ROW_FILL, 2))
+	_check("their boxes take no room of their own", [0, 1, 2, 3].all(func(side: int) -> bool:
+		return rows[0].get_theme_stylebox("normal").get_margin(side) == 0.0))
 	var label := _inner(rows[0], "Label") as Label
 	var settings := label.label_settings if label else null
-	_check("a row's label is Rubik-Regular 23 in #fcfdfe", settings != null and settings.font_size == 23
-		and _face(settings.font).ends_with("/Rubik-Regular.ttf") and settings.font_color.is_equal_approx(Color("#fcfdfe")))
+	_check("a row's label is Rubik-Regular 24 in #f2f4f8", settings != null and settings.font_size == 24
+		and _face(settings.font).ends_with("/Rubik-Regular.ttf") and settings.font_color.is_equal_approx(ROW_TEXT))
 	var first: Rect2 = rows[0].get_global_rect()
-	_check("from x 40 of its row to 12 short of its right edge, centred in the row (got %s)" % _format(label.get_global_rect()),
-		_near(label.get_global_rect(), Rect2(first.position.x + 40, first.position.y, 708, 40), 0.01)
-		and label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER)
+	_check("from 16 in to 16 short of its row's right edge, centred in the row, left aligned (got %s)" % _format(label.get_global_rect()),
+		_near(label.get_global_rect(), Rect2(first.position.x + 16, first.position.y, 868, 40), 0.01)
+		and label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER and label.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT)
+	_check("a row has no icon", rows.all(func(row: Control) -> bool: return _inner(row, "TextureRect") == null))
 	_check("a row collapses its option's white space (got %s)" % [_row_texts(ui)], _row_texts(ui)[2] == "C.")
 	var wrapped := _inner(rows[1], "Label") as Label
-	_check("a long option wraps onto two lines and grows its row to 54, 27 a line (got %d lines, %s)"
+	var tall := wrapped.get_combined_minimum_size().y
+	_check("a long option wraps onto two lines and grows its row to fit them (got %d lines, %s)"
 		% [wrapped.get_line_count(), _format(rows[1].get_global_rect())],
-		wrapped.get_line_count() == 2 and absf(rows[1].size.y - 54.0) <= 0.01)
-	_check("the rows are 760 wide and 5 apart", rows.all(func(each: Control) -> bool: return absf(each.size.x - 760.0) <= 0.01)
-		and absf(rows[1].position.y - rows[0].get_rect().end.y - 5.0) <= 0.01 and absf(rows[2].position.y - rows[1].get_rect().end.y - 5.0) <= 0.01)
+		wrapped.get_line_count() == 2 and tall > 40.0 and absf(rows[1].size.y - tall) <= 0.01)
+	_check("the rows are 900 wide and 4 apart", rows.all(func(each: Control) -> bool: return absf(each.size.x - 900.0) <= 0.01)
+		and absf(rows[1].position.y - rows[0].get_rect().end.y - 4.0) <= 0.01 and absf(rows[2].position.y - rows[1].get_rect().end.y - 4.0) <= 0.01)
 	var list := _part(ui, "Options").get_global_rect()
-	_check("and the list keeps its bottom at y 734, centred, growing upward (got %s)" % _format(list),
-		_near(list, Rect2(580, 734 - 144, 760, 144), 0.01))
-	for row_name in ["Option1", "Option2"]:
-		var row := _part(ui, row_name)
-		var icon := _inner(row, "TextureRect") as TextureRect
-		var rect := icon.get_global_rect() if icon else Rect2()
-		_check("%s's icon is option-icon.png, 20x20 at x 12, centred and never stretched (got %s)" % [row_name, _format(rect)],
-			icon != null and icon.texture != null and icon.texture.resource_path.ends_with("/option-icon.png")
-			and rect.size == Vector2(20, 20) and icon.texture.get_size() == Vector2(20, 20)
-			and absf(rect.position.x - row.get_global_rect().position.x - 12.0) <= 0.01
-			and absf(rect.get_center().y - row.get_global_rect().get_center().y) <= 0.5)
+	_check("in a column 14 under the Line, left aligned with it (got %s)" % _format(list),
+		_near(list, Rect2(48, 856, 900, 88 + tall), 0.01))
 	_key(KEY_DOWN)
-	_check("the highlighted row draws the hover fill", _fill(rows[0]).is_equal_approx(ROW_LIT) and _fill(rows[1]).is_equal_approx(ROW_FILL))
+	_check("the highlighted row draws the hover fill in dark text", _fill(rows[0]).is_equal_approx(ROW_LIT) and _fill(rows[1]).is_equal_approx(ROW_FILL)
+		and _same(_inks(ui), [ROW_LIT_TEXT, ROW_TEXT, ROW_TEXT]))
 	_check("and nothing over it", rows[0].has_focus() and rows[0].get_theme_stylebox("focus") is StyleBoxEmpty)
 	_key(KEY_DOWN)
-	_check("the look follows the highlight", _fill(rows[0]).is_equal_approx(ROW_FILL) and _fill(rows[1]).is_equal_approx(ROW_LIT))
+	_check("the look follows the highlight", _fill(rows[0]).is_equal_approx(ROW_FILL) and _fill(rows[1]).is_equal_approx(ROW_LIT)
+		and _same(_inks(ui), [ROW_TEXT, ROW_LIT_TEXT, ROW_TEXT]))
 	_move(_center(rows[2]))
 	_check("the row under the pointer draws the hover fill", _fill(rows[2]).is_equal_approx(ROW_LIT) and _fill(rows[1]).is_equal_approx(ROW_FILL))
 	_button(_center(rows[2]), true, false)
-	_check("a pressed row draws the hover fill (E10)", (rows[2] as Button).get_draw_mode() == BaseButton.DRAW_PRESSED and _fill(rows[2]).is_equal_approx(ROW_LIT))
+	_check("a pressed row draws the pressed fill in dark text (E10)", (rows[2] as Button).get_draw_mode() == BaseButton.DRAW_PRESSED
+		and _fill(rows[2]).is_equal_approx(ROW_PRESSED) and _inks(ui)[2].is_equal_approx(ROW_LIT_TEXT))
 	# Godot sends the held motions to the pressed row even once the pointer has left it.
 	_drag(EMPTY)
 	_check("dragged off its row with the button held, the press leaves nothing highlighted and every row draws the normal fill (got %s, highlight %d)"
 		% [_fills(ui), ui._highlight],
-		ui._highlight == -1 and _fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL)))
+		ui._highlight == -1 and _fills(ui).all(func(fill: Color) -> bool: return fill.is_equal_approx(ROW_FILL))
+		and _inks(ui).all(func(ink: Color) -> bool: return ink.is_equal_approx(ROW_TEXT)))
 	_button(EMPTY, false, true)
 	_check("released away from its row the press chooses nothing", stub.calls.is_empty())
 	_key(KEY_ENTER)
@@ -818,13 +852,14 @@ func _test_seven_lines_at_720() -> void:
 	_check("at 1280x720 a nine-line text shows seven lines (got %d of %d)"
 		% [line.get_visible_line_count() if line else 0, line.get_line_count() if line else 0],
 		line != null and line.get_line_count() == 9 and line.get_visible_line_count() == 7)
-	_check("inside the Line's box (got %s)" % _format(box), _near(box, LINE, 0.01))
+	_check("the Line as tall as the seven (got %s)" % _format(box), _near(box, Rect2(48, 808, 1768, 7 * LINE_HEIGHT), 0.01))
 	await _free_stubbed(pair)
 	viewport.size = Vector2i(1920, 1080)
 
 
 ## Section 3's rules in W on a 4:3 stage: a 1440x1080 viewport makes the stage 1440 wide. The Background and the box
-## span it, the Portrait and the options stay centred and the box's right column follows its right edge.
+## span it, the Portrait stays centred, the options keep their column under the Line and the box's right column follows
+## its right edge.
 func _test_four_by_three() -> void:
 	viewport.size = Vector2i(1440, 1080)
 	var pair := _stubbed()
@@ -836,21 +871,21 @@ func _test_four_by_three() -> void:
 	stub.show_line(speaking)
 	await _settle(ui)
 	var frame := {"Background": Rect2(0, 0, 1440, 1080), "Portrait": Rect2(207, 54, 1026, 1026), "TextBox": Rect2(0, 780, 1440, 300),
-		"Speaker": MARA, "Line": Rect2(48, 808, 1288, 244), "Back": Rect2(1360, 808, 32, 32), "Leave": Rect2(1360, 856, 32, 32)}
+		"Speaker": MARA, "Line": Rect2(48, 808, 1288, 34), "Back": Rect2(1360, 808, 32, 32), "Leave": Rect2(1360, 856, 32, 32)}
 	_check_parts(ui, "4:3 speaker", _with(frame, {"Continue": Rect2(1360, 1020, 32, 32)}))
 	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
 	asking.image = speaking.image
 	stub.show_line(asking)
 	await _settle(ui)
-	_check_parts(ui, "4:3 options-3", _with(frame, {"Options": Rect2(340, 604, 760, 130), "Option1": Rect2(340, 604, 760, 40),
-		"Option2": Rect2(340, 649, 760, 40), "Option3": Rect2(340, 694, 760, 40)}))
+	_check_parts(ui, "4:3 options-3", _with(frame, THREE))
 	await _free_stubbed(pair)
 	viewport.size = Vector2i(1920, 1080)
 
 
-## Section 3's rules in W on a stage narrower than the options' 760: a 1080x1920 viewport makes the stage 607.5 wide.
+## Section 3's rules in W on a stage narrower than the options' 900: a 1080x1920 viewport makes the stage 607.5 wide.
 ## The Background and the box span it, the box's right column follows its right edge and the plate keeps its place,
-## while the Portrait's square and the options' list keep their size and stay centred, overflowing the stage as in Play.
+## while the Portrait's square stays centred and the options' column keeps its 900, both overflowing the stage as in
+## Play, the box keeping the stage's width.
 func _test_narrow_stage() -> void:
 	viewport.size = Vector2i(1080, 1920)
 	var pair := _stubbed()
@@ -864,14 +899,13 @@ func _test_narrow_stage() -> void:
 	var stage := ui.get_node(^"Stage") as Control
 	_check("a 1080x1920 viewport makes the stage 607.5 wide (got %s)" % snappedf(stage.size.x, 0.01), absf(stage.size.x - 607.5) <= 0.01)
 	var frame := {"Background": Rect2(0, 0, 607.5, 1080), "Portrait": Rect2(-209.25, 54, 1026, 1026),
-		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 244), "Back": Rect2(527.5, 808, 32, 32),
+		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 34), "Back": Rect2(527.5, 808, 32, 32),
 		"Leave": Rect2(527.5, 856, 32, 32)}
 	_check_parts(ui, "9:16 speaker", _with(frame, {"Continue": Rect2(527.5, 1020, 32, 32)}))
 	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
 	asking.image = speaking.image
 	stub.show_line(asking)
 	await _settle(ui)
-	_check_parts(ui, "9:16 options-3", _with(frame, {"Options": Rect2(-76.25, 604, 760, 130), "Option1": Rect2(-76.25, 604, 760, 40),
-		"Option2": Rect2(-76.25, 649, 760, 40), "Option3": Rect2(-76.25, 694, 760, 40)}))
+	_check_parts(ui, "9:16 options-3", _with(frame, THREE))
 	await _free_stubbed(pair)
 	viewport.size = Vector2i(1920, 1080)

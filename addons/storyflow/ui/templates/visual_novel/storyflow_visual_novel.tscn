@@ -1,23 +1,36 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=22 format=3]
 
 [ext_resource type="Script" path="res://addons/storyflow/ui/templates/visual_novel/storyflow_visual_novel.gd" id="1_script"]
 [ext_resource type="Theme" path="res://addons/storyflow/ui/templates/shared/storyflow_template_theme.tres" id="2_theme"]
 [ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Regular.ttf" id="3_rubik"]
 [ext_resource type="FontFile" path="res://addons/storyflow/ui/templates/shared/fonts/Rubik-Bold.ttf" id="4_rubik_bold"]
-[ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/option-icon.png" id="5_option_icon"]
 [ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/back.png" id="6_back"]
 [ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/leave.png" id="7_leave"]
 [ext_resource type="Texture2D" path="res://addons/storyflow/ui/templates/shared/images/continue.png" id="8_continue"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
-bg_color = Color(0.509804, 0.568627, 0.635294, 0.4)
+bg_color = Color(1, 1, 1, 0.0705882)
 corner_radius_top_left = 2
 corner_radius_top_right = 2
 corner_radius_bottom_right = 2
 corner_radius_bottom_left = 2
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_lit"]
-bg_color = Color(0.509804, 0.568627, 0.635294, 0.65098)
+bg_color = Color(0.886275, 0.690196, 0.290196, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_pressed"]
+bg_color = Color(0.788235, 0.603922, 0.235294, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_disabled"]
+bg_color = Color(1, 1, 1, 0.0313726)
 corner_radius_top_left = 2
 corner_radius_top_right = 2
 corner_radius_bottom_right = 2
@@ -32,8 +45,8 @@ spacing_top = -1
 [sub_resource type="LabelSettings" id="LabelSettings_row"]
 line_spacing = 0.0
 font = SubResource("FontVariation_row")
-font_size = 23
-font_color = Color(0.988235, 0.992157, 0.996078, 1)
+font_size = 24
+font_color = Color(0.94902, 0.956863, 0.972549, 1)
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_box"]
 content_margin_left = 48.0
@@ -123,67 +136,6 @@ unique_name_in_owner = true
 layout_mode = 2
 expand_mode = 1
 
-[node name="OptionsBox" type="MarginContainer" parent="Stage"]
-layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -380.0
-offset_top = -322.0
-offset_right = 380.0
-offset_bottom = -322.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_constants/margin_left = 0
-theme_override_constants/margin_top = 0
-theme_override_constants/margin_right = 0
-theme_override_constants/margin_bottom = 24
-
-[node name="Options" type="VBoxContainer" parent="Stage/OptionsBox"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 5
-
-[node name="OptionTemplate" type="Button" parent="Stage/OptionsBox/Options"]
-visible = false
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-theme_override_styles/focus = SubResource("StyleBoxEmpty_row_focus")
-theme_override_styles/hover = SubResource("StyleBoxFlat_row_lit")
-theme_override_styles/pressed = SubResource("StyleBoxFlat_row_lit")
-theme_override_styles/normal = SubResource("StyleBoxFlat_row")
-
-[node name="Icon" type="TextureRect" parent="Stage/OptionsBox/Options/OptionTemplate"]
-layout_mode = 1
-anchors_preset = 4
-anchor_top = 0.5
-anchor_bottom = 0.5
-offset_left = 12.0
-offset_top = -10.0
-offset_right = 32.0
-offset_bottom = 10.0
-grow_vertical = 2
-texture = ExtResource("5_option_icon")
-stretch_mode = 3
-
-[node name="Text" type="Label" parent="Stage/OptionsBox/Options/OptionTemplate"]
-auto_translate_mode = 2
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 40.0
-offset_right = -12.0
-grow_horizontal = 2
-grow_vertical = 2
-text = "Tell me what happened."
-label_settings = SubResource("LabelSettings_row")
-vertical_alignment = 1
-autowrap_mode = 3
-
 [node name="Dock" type="Control" parent="Stage"]
 layout_mode = 1
 anchors_preset = 12
@@ -195,6 +147,7 @@ grow_horizontal = 2
 grow_vertical = 0
 
 [node name="TextBox" type="PanelContainer" parent="Stage/Dock"]
+unique_name_in_owner = true
 clip_contents = true
 layout_mode = 1
 anchors_preset = 12
@@ -206,7 +159,12 @@ grow_horizontal = 2
 grow_vertical = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_box")
 
-[node name="LineArea" type="MarginContainer" parent="Stage/Dock/TextBox"]
+[node name="Body" type="VBoxContainer" parent="Stage/Dock/TextBox"]
+layout_mode = 2
+size_flags_vertical = 0
+theme_override_constants/separation = 0
+
+[node name="LineArea" type="MarginContainer" parent="Stage/Dock/TextBox/Body"]
 clip_contents = true
 layout_mode = 2
 theme_override_constants/margin_left = 0
@@ -214,7 +172,7 @@ theme_override_constants/margin_top = 0
 theme_override_constants/margin_right = 56
 theme_override_constants/margin_bottom = 0
 
-[node name="Line" type="Label" parent="Stage/Dock/TextBox/LineArea"]
+[node name="Line" type="Label" parent="Stage/Dock/TextBox/Body/LineArea"]
 unique_name_in_owner = true
 auto_translate_mode = 2
 layout_mode = 2
@@ -224,6 +182,60 @@ text = "So, what now?"
 label_settings = SubResource("LabelSettings_line")
 autowrap_mode = 3
 max_lines_visible = 7
+
+[node name="OptionsBox" type="MarginContainer" parent="Stage/Dock/TextBox/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 0
+
+[node name="OptionsClip" type="ScrollContainer" parent="Stage/Dock/TextBox/Body/OptionsBox"]
+layout_mode = 2
+mouse_filter = 2
+horizontal_scroll_mode = 3
+vertical_scroll_mode = 0
+
+[node name="Options" type="VBoxContainer" parent="Stage/Dock/TextBox/Body/OptionsBox/OptionsClip"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(900, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_override_constants/separation = 4
+
+[node name="OptionTemplate" type="Button" parent="Stage/Dock/TextBox/Body/OptionsBox/OptionsClip/Options"]
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_colors/font_disabled_color = Color(0.94902, 0.956863, 0.972549, 0.4)
+theme_override_colors/font_hover_pressed_color = Color(0.0784314, 0.0901961, 0.109804, 1)
+theme_override_colors/font_hover_color = Color(0.0784314, 0.0901961, 0.109804, 1)
+theme_override_colors/font_pressed_color = Color(0.0784314, 0.0901961, 0.109804, 1)
+theme_override_colors/font_focus_color = Color(0.0784314, 0.0901961, 0.109804, 1)
+theme_override_colors/font_color = Color(0.94902, 0.956863, 0.972549, 1)
+theme_override_styles/focus = SubResource("StyleBoxEmpty_row_focus")
+theme_override_styles/disabled = SubResource("StyleBoxFlat_row_disabled")
+theme_override_styles/hover = SubResource("StyleBoxFlat_row_lit")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_row_pressed")
+theme_override_styles/normal = SubResource("StyleBoxFlat_row")
+
+[node name="Text" type="Label" parent="Stage/Dock/TextBox/Body/OptionsBox/OptionsClip/Options/OptionTemplate"]
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_right = -16.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "Tell me what happened."
+label_settings = SubResource("LabelSettings_row")
+vertical_alignment = 1
+autowrap_mode = 3
 
 [node name="Corner" type="VBoxContainer" parent="Stage/Dock/TextBox"]
 layout_mode = 2
@@ -261,8 +273,13 @@ stretch_mode = 5
 [node name="Speaker" type="PanelContainer" parent="Stage/Dock"]
 unique_name_in_owner = true
 layout_mode = 1
+anchors_preset = -1
+anchor_top = 1.0
+anchor_bottom = 1.0
 offset_left = 48.0
+offset_top = -322.0
 offset_right = 48.0
+offset_bottom = -322.0
 theme_override_styles/panel = SubResource("StyleBoxFlat_plate")
 
 [node name="SpeakerName" type="Label" parent="Stage/Dock/Speaker"]
