@@ -1,9 +1,9 @@
 extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## The Visual Novel dialogue template of StoryFlow Editor's Library: the scene's background over the whole stage, the
 ## speaker's portrait standing large at the bottom centre, a dark text box along the bottom with a gold name plate on
-## its top edge and the options in a column inside the box under the Line. Back and Leave sit at the top of the box's
-## right column and the Continue chevron at its bottom. The box keeps its height while what it holds fits and grows
-## upward for more, the plate riding on its top edge.
+## its top edge and the options in a column inside the box under the Line. Leave sits at the top of the box's
+## right column with Back under it and the Continue chevron at its bottom. The box keeps its height while what it
+## holds fits and grows upward for more, the plate riding on its top edge.
 ##
 ## The look lives in storyflow_visual_novel.tscn and this script holds behaviour only. The option rows are copies of the
 ## scene's hidden OptionTemplate, named Option1, Option2 and so on, so restyling a row means editing that row: its boxes

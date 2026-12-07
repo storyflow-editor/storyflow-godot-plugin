@@ -42,7 +42,7 @@ const PARTS := ["Background", "Portrait", "TextBox", "Speaker", "Line", "Options
 	"Option5", "Option6", "Continue", "Back", "Leave"]
 ## Boxes sized by their text, held to 4 du. Every other part is held to 2.
 const TEXT_SIZED := ["Speaker", "Line"]
-## StoryFlow Editor's capture at 1920x1080, with Leave under Back in the box's right column (E7). The box keeps its 300
+## StoryFlow Editor's capture at 1920x1080, with Back under Leave in the box's right column (E7). The box keeps its 300
 ## while what it holds fits and grows upward for more: the options sit in a column 900 wide under the Line, 14 below
 ## it, left aligned with it.
 const STAGE := Rect2(0, 0, 1920, 1080)
@@ -51,14 +51,14 @@ const TEXT_BOX := Rect2(0, 780, 1920, 300)
 const LINE := Rect2(48, 808, 1768, 34)
 const MARA := Rect2(48, 758, 101, 44)
 const REN := Rect2(48, 758, 87, 44)
-const BACK := Rect2(1840, 808, 32, 32)
-const LEAVE := Rect2(1840, 856, 32, 32)
+const BACK := Rect2(1840, 856, 32, 32)
+const LEAVE := Rect2(1840, 808, 32, 32)
 const CONTINUE := Rect2(1840, 1020, 32, 32)
 const THREE := {"Options": Rect2(48, 856, 900, 128), "Option1": Rect2(48, 856, 900, 40), "Option2": Rect2(48, 900, 900, 40),
 	"Option3": Rect2(48, 944, 900, 40)}
-## Six options grow the box 64 upward, the plate, the Line, Back and Leave with it.
+## Six options grow the box 64 upward, the plate, the Line, Leave and Back with it.
 const SIX_FRAME := {"TextBox": Rect2(0, 716, 1920, 364), "Speaker": Rect2(48, 694, 101, 44), "Line": Rect2(48, 744, 1768, 34),
-	"Back": Rect2(1840, 744, 32, 32), "Leave": Rect2(1840, 792, 32, 32)}
+	"Back": Rect2(1840, 792, 32, 32), "Leave": Rect2(1840, 744, 32, 32)}
 const SIX := {"Options": Rect2(48, 792, 900, 260), "Option1": Rect2(48, 792, 900, 40), "Option2": Rect2(48, 836, 900, 40),
 	"Option3": Rect2(48, 880, 900, 40), "Option4": Rect2(48, 924, 900, 40), "Option5": Rect2(48, 968, 900, 40),
 	"Option6": Rect2(48, 1012, 900, 40)}
@@ -871,7 +871,7 @@ func _test_four_by_three() -> void:
 	stub.show_line(speaking)
 	await _settle(ui)
 	var frame := {"Background": Rect2(0, 0, 1440, 1080), "Portrait": Rect2(207, 54, 1026, 1026), "TextBox": Rect2(0, 780, 1440, 300),
-		"Speaker": MARA, "Line": Rect2(48, 808, 1288, 34), "Back": Rect2(1360, 808, 32, 32), "Leave": Rect2(1360, 856, 32, 32)}
+		"Speaker": MARA, "Line": Rect2(48, 808, 1288, 34), "Back": Rect2(1360, 856, 32, 32), "Leave": Rect2(1360, 808, 32, 32)}
 	_check_parts(ui, "4:3 speaker", _with(frame, {"Continue": Rect2(1360, 1020, 32, 32)}))
 	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
 	asking.image = speaking.image
@@ -899,8 +899,8 @@ func _test_narrow_stage() -> void:
 	var stage := ui.get_node(^"Stage") as Control
 	_check("a 1080x1920 viewport makes the stage 607.5 wide (got %s)" % snappedf(stage.size.x, 0.01), absf(stage.size.x - 607.5) <= 0.01)
 	var frame := {"Background": Rect2(0, 0, 607.5, 1080), "Portrait": Rect2(-209.25, 54, 1026, 1026),
-		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 34), "Back": Rect2(527.5, 808, 32, 32),
-		"Leave": Rect2(527.5, 856, 32, 32)}
+		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 34), "Back": Rect2(527.5, 856, 32, 32),
+		"Leave": Rect2(527.5, 808, 32, 32)}
 	_check_parts(ui, "9:16 speaker", _with(frame, {"Continue": Rect2(527.5, 1020, 32, 32)}))
 	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
 	asking.image = speaking.image

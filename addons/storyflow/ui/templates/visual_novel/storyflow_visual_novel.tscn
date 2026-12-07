@@ -243,19 +243,19 @@ size_flags_horizontal = 8
 size_flags_vertical = 0
 theme_override_constants/separation = 16
 
-[node name="Back" type="Button" parent="Stage/Dock/TextBox/Corner"]
-custom_minimum_size = Vector2(32, 32)
-layout_mode = 2
-theme_type_variation = &"TemplateIconButton"
-icon = ExtResource("6_back")
-icon_alignment = 1
-expand_icon = true
-
 [node name="Leave" type="Button" parent="Stage/Dock/TextBox/Corner"]
 custom_minimum_size = Vector2(32, 32)
 layout_mode = 2
 theme_type_variation = &"TemplateIconButton"
 icon = ExtResource("7_leave")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Back" type="Button" parent="Stage/Dock/TextBox/Corner"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+theme_type_variation = &"TemplateIconButton"
+icon = ExtResource("6_back")
 icon_alignment = 1
 expand_icon = true
 
