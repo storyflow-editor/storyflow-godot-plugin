@@ -44,7 +44,7 @@ const PARTS := ["Background", "Portrait", "TextBox", "Speaker", "Line", "Options
 const TEXT_SIZED := ["Speaker", "Line"]
 ## The sheet's section 6 at 1920x1080, with Leave under Back in the box's right column (E7).
 const STAGE := Rect2(0, 0, 1920, 1080)
-const PORTRAIT := Rect2(447, 179, 1026, 1026)
+const PORTRAIT := Rect2(447, 54, 1026, 1026)
 const TEXT_BOX := Rect2(0, 780, 1920, 300)
 const LINE := Rect2(48, 808, 1768, 244)
 const MARA := Rect2(48, 758, 101, 44)
@@ -484,7 +484,7 @@ func _test_background() -> void:
 
 
 ## Section 3's Portrait and section 7 item 2: the speaker's picture contained in the 1026 square at the bottom centre
-## (its bottom 125 below the stage) and standing on the square's bottom edge, centred across. A tall picture fills the
+## (its bottom on the stage's bottom edge) and standing on the square's bottom edge, centred across. A tall picture fills the
 ## square's height; a wide one fills its width and sits on its bottom edge. It passes clicks to the stage. Narration
 ## hides the plate and the Portrait; a speaker without a picture hides only the Portrait.
 func _test_portrait() -> void:
@@ -503,15 +503,15 @@ func _test_portrait() -> void:
 	_check("a speaker with a picture shows the Portrait at %s (got %s)" % [_format(PORTRAIT), _format(portrait.get_global_rect())],
 		_shown(portrait) and _near(portrait.get_global_rect(), PORTRAIT, 0.01))
 	_check("a tall picture fills its height, centred across: 684x1026 at x 618 (got %s)" % _format(picture.get_global_rect()),
-		_shown(picture) and picture.texture == tall and _near(picture.get_global_rect(), Rect2(618, 179, 684, 1026), 0.01))
+		_shown(picture) and picture.texture == tall and _near(picture.get_global_rect(), Rect2(618, 54, 684, 1026), 0.01))
 	_click(Vector2(960, 400))
 	_check("a click on it goes on", stub.calls == [["advance"]])
 
 	var wide := _picture(1200, 600)
 	stub.show_line(_speaking("Over here.", "Mara", wide))
 	await _settle(ui)
-	_check("a wide picture fills the square's width and sits on its bottom edge: 1026x513 at y 692 (got %s)" % _format(picture.get_global_rect()),
-		_shown(picture) and picture.texture == wide and _near(picture.get_global_rect(), Rect2(447, 692, 1026, 513), 0.01)
+	_check("a wide picture fills the square's width and sits on its bottom edge: 1026x513 at y 567 (got %s)" % _format(picture.get_global_rect()),
+		_shown(picture) and picture.texture == wide and _near(picture.get_global_rect(), Rect2(447, 567, 1026, 513), 0.01)
 		and absf(picture.get_global_rect().end.y - PORTRAIT.end.y) <= 0.01)
 
 	stub.show_line(Stub.line("The rain had not stopped since morning."))
@@ -835,7 +835,7 @@ func _test_four_by_three() -> void:
 	speaking.image = _picture(1920, 1080)
 	stub.show_line(speaking)
 	await _settle(ui)
-	var frame := {"Background": Rect2(0, 0, 1440, 1080), "Portrait": Rect2(207, 179, 1026, 1026), "TextBox": Rect2(0, 780, 1440, 300),
+	var frame := {"Background": Rect2(0, 0, 1440, 1080), "Portrait": Rect2(207, 54, 1026, 1026), "TextBox": Rect2(0, 780, 1440, 300),
 		"Speaker": MARA, "Line": Rect2(48, 808, 1288, 244), "Back": Rect2(1360, 808, 32, 32), "Leave": Rect2(1360, 856, 32, 32)}
 	_check_parts(ui, "4:3 speaker", _with(frame, {"Continue": Rect2(1360, 1020, 32, 32)}))
 	var asking: Object = _speaking("So, what now?", "Mara", _picture(800, 1200), ["A.", "B.", "C."])
@@ -863,7 +863,7 @@ func _test_narrow_stage() -> void:
 	await _settle(ui)
 	var stage := ui.get_node(^"Stage") as Control
 	_check("a 1080x1920 viewport makes the stage 607.5 wide (got %s)" % snappedf(stage.size.x, 0.01), absf(stage.size.x - 607.5) <= 0.01)
-	var frame := {"Background": Rect2(0, 0, 607.5, 1080), "Portrait": Rect2(-209.25, 179, 1026, 1026),
+	var frame := {"Background": Rect2(0, 0, 607.5, 1080), "Portrait": Rect2(-209.25, 54, 1026, 1026),
 		"TextBox": Rect2(0, 780, 607.5, 300), "Speaker": MARA, "Line": Rect2(48, 808, 455.5, 244), "Back": Rect2(527.5, 808, 32, 32),
 		"Leave": Rect2(527.5, 856, 32, 32)}
 	_check_parts(ui, "9:16 speaker", _with(frame, {"Continue": Rect2(527.5, 1020, 32, 32)}))
