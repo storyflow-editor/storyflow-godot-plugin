@@ -57,7 +57,7 @@ extends Control
 ## [member options_fade]. While the Stage or the options fade in, the keys, the pad, the wheel and clicks leave
 ## the options alone and a row taking the focus leaves the highlight where it was; hover still moves it.
 ## Escape, Leave and Back still act, and a line without options still goes on. An update of the line on
-## screen never fades again.
+## screen never fades again, and neither do options a template holds ([method _options_held]).
 ##
 ## [b]Hooks.[/b] A template overrides [method _show_state] and [method _on_log_changed]. By default its
 ## options are [member _rows] and the highlighted row wears its hover look. A template whose options are
@@ -180,6 +180,13 @@ func initialize_with_component(component: Node) -> void:
 ## the options in; after an update it marks the highlighted row again.
 func _show_state(_state: StoryFlowDialogueState, _how: String) -> void:
 	pass
+
+
+## Whether the options of [param state], a new or restored line, take the place of the options on screen at full
+## opacity at once, with no fade. Asked before [method _show_state] shows it, and only while a line of the same
+## dialogue is on screen. By default never.
+func _options_held(_state: StoryFlowDialogueState) -> bool:
+	return false
 
 
 ## The option rows on screen, one per shown option, in the state's order: by default [member _rows]. The base
@@ -580,8 +587,9 @@ func _on_component_log() -> void:
 
 
 func _present(state: StoryFlowDialogueState, how: String) -> void:
-	_shown_serial = _component.get_dialogue_entry_serial()
 	var fresh := how != "update"
+	var held := fresh and _shown_serial != -1 and not state.options.is_empty() and _options_held(state)
+	_shown_serial = _component.get_dialogue_entry_serial()
 	if fresh:
 		highlight(-1, "keys")
 		# A row under the still pointer now stands for another option: it waits for the pointer's first motion.
@@ -595,7 +603,11 @@ func _present(state: StoryFlowDialogueState, how: String) -> void:
 		_rehighlight()
 		return
 	_fade_in(_line_part, line_fade)
-	if state.options.is_empty():
+	if held:
+		_finish_fade(_options_part)
+		if _options_part:
+			_options_part.modulate.a = 1.0
+	elif state.options.is_empty():
 		_finish_fade(_options_part)
 	else:
 		_fade_in(_options_part, options_fade)

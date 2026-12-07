@@ -8,7 +8,8 @@ extends SceneTree
 ## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
 ## engine's Leave of ruling E7, moved 32 lower as the sheet's changes since 2026-12-07 have it, every other part is
 ## absent and the labels sit beside their segments (section 4.4). The Line, the labels and the rows' text wear the
-## black outline of those changes. Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
+## black outline of those changes. Then, with tests/template_test_stub.gd: the options' hit areas, their shares of the
+## hub and the bands along their leaders, the wheel held between lines with no fade, one option, seven and ten options in a list, keys
 ## past the count, the pointer following the highlight (section 4.6), the pointer where the highlight has it at once
 ## on a second initialize, a label_gap changed at run time, a press dragged off its segment and the colours the list
 ## shares with the ring (section 7, item 2), the wheel's dark back and its leaders' edges in Play's paint order. Then
@@ -175,6 +176,8 @@ func _initialize() -> void:
 		viewport.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
 		await _test_parity_walk()
 		await _test_hit_areas()
+		await _test_hub_and_leader_hits()
+		await _test_held_between_lines()
 		await _test_one_option()
 		await _test_listed_options()
 		await _test_pointer()
@@ -565,6 +568,139 @@ func _test_hit_areas() -> void:
 	_click(_center(label))
 	_check("and a click on the label chooses its option", stub.calls == [["choose", "option-2"]])
 	await _free_stubbed(pair)
+
+
+## The changes since 2026-12-07, Input: an option takes the mouse on its share of the hub too, a slice from the hub's
+## centre out to the inner arc its segment ends on, and on a band LEADER.HIT wide along its leader line and on across
+## the gap to its label. Hovering either lights the option as hovering its segment does, its segment, leader and label
+## in the hover colours and the pointer out to it, and a click chooses it. A gap between two slices, a slot no option
+## takes, a stretch and the hub under it take nothing, and a click there chooses nothing.
+func _test_hub_and_leader_hits() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	stub.show_line(Stub.line("Choose.", ["A.", "B.", "C.", "D.", "E.", "F."]))
+	await _settle(ui)
+	var wheel = _part(ui, "Wheel")
+	var slots: Array = WheelLayout.slots(6)
+	for i in 6:
+		var slot: String = slots[i]
+		var option := _part(ui, "Option%d" % (i + 1))
+		var label := _part(ui, "OptionLabel%d" % (i + 1)) as Label
+		for spot in [["its share of the hub", _in_hub(WheelLayout.slot_angle(slot))], ["the band along its slanted leader", _beside_leader(slot)],
+				["the band across the gap to its label", _before_label(slot)]]:
+			_move(EMPTY)
+			await _settle(ui)
+			_move(spot[1])
+			await _settle(ui)
+			_check("a point on %s at %s picks Option%d, lights it alone with its label in the hover text and turns the pointer out to it (got %s, lit %s, highlight %d, arrow %s at %s)"
+				% [spot[0], spot[1], i + 1, viewport.gui_get_hovered_control(), _lit_options(wheel), ui._highlight, wheel._arrow, wheel._angle],
+				option != null and viewport.gui_get_hovered_control() == option and _lit_options(wheel) == [i] and ui._highlight == i
+				and _ink(label) == wheel.hover_text and wheel._arrow == 1.0
+				and is_equal_approx(fposmod(wheel._angle, 360.0), fposmod(WheelLayout.slot_angle(slot), 360.0)))
+	_click(_in_hub(WheelLayout.slot_angle("right-middle")))
+	_check("a click on Option2's share of the hub chooses it (got %s)" % [stub.calls], stub.calls == [["choose", "option-2"]])
+	_click(_beside_leader("left-middle"))
+	_check("a click on the band along Option5's leader chooses it (got %s)" % [stub.calls], stub.calls.back() == ["choose", "option-5"])
+	_click(_before_label("left-bottom"))
+	_check("a click on the band across the gap to Option6's label chooses it (got %s)" % [stub.calls], stub.calls.back() == ["choose", "option-6"])
+
+	stub.show_line(Stub.line("Fewer.", ["A.", "B.", "C."]))
+	await _settle(ui)
+	stub.calls.clear()
+	var stage := ui.get_node("Stage")
+	var g: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP)
+	var ring_top := WHEEL.position + Vector2(g.cx, (g.cy - WheelLayout.WHEEL.TILT * g.outer + g.hy - WheelLayout.WHEEL.TILT * g.inner) / 2.0)
+	for spot in [["the gap between Option1's and Option2's slices of the hub", _in_hub(-25.0, 0.9)],
+			["the slice of the hub of left-middle, which no option takes", _in_hub(180.0)],
+			["the slot left-middle, which no option takes", _inside("left-middle")],
+			["the band along left-middle's leader, which no option takes", _beside_leader("left-middle")],
+			["the top stretch", ring_top], ["the hub under the top stretch", _in_hub(270.0)]]:
+		_move(spot[1])
+		_check("a point in %s at %s picks no option (got %s)" % [spot[0], spot[1], viewport.gui_get_hovered_control()],
+			viewport.gui_get_hovered_control() == stage)
+		_click(spot[1])
+		_check("and a click there chooses nothing (got %s)" % [stub.calls], stub.calls.is_empty())
+	await _free_stubbed(pair)
+
+
+## The changes since 2026-12-07, Held between lines: when the next line's options come while the wheel's are shown,
+## its wheel shows at full opacity at once, with no fade, and its options take the keys at once. The fade plays only as
+## a wheel comes up: on a dialogue's first line, after a line with no options and after the list of seven or more,
+## which fades on every line as before. A line Back brings back holds a shown wheel too, and so does a wheel whose fade
+## is still running.
+func _test_held_between_lines() -> void:
+	var pair := _stubbed()
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	_move(EMPTY)
+	var options := _part(ui, "Options")
+	var three := ["A.", "B.", "C."]
+	var seven := ["1.", "2.", "3.", "4.", "5.", "6.", "7."]
+	stub.show_line(Stub.line("First.", three))
+	_check("a dialogue's first wheel fades in (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	await _settle(ui)
+	stub.show_line(Stub.line("Next.", ["A.", "B.", "C.", "D.", "E.", "F."]))
+	_check("the next line's wheel, with the wheel's options shown, is at full opacity at once (got alpha %s)" % options.modulate.a,
+		options.modulate.a == 1.0 and not ui._fading(options))
+	_key(KEY_5)
+	_check("and its options take the keys at once (got %s)" % [stub.calls], stub.calls == [["choose", "option-5"]])
+
+	stub.show_line(Stub.line("No options."))
+	stub.show_line(Stub.line("Back up.", three))
+	_check("a wheel after a line with no options fades in (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	stub.show_line(Stub.line("Straight on.", ["A.", "B."]))
+	_check("the next wheel while that one still fades is at full opacity at once (got alpha %s)" % options.modulate.a,
+		options.modulate.a == 1.0 and not ui._fading(options))
+	await _settle(ui)
+	stub.restore(Stub.line("Brought back.", ["A.", "B.", "C.", "D."]))
+	_check("a line Back brings back onto a shown wheel is at full opacity at once (got alpha %s)" % options.modulate.a,
+		options.modulate.a == 1.0 and not ui._fading(options))
+	await _settle(ui)
+
+	stub.show_line(Stub.line("Listed.", seven))
+	_check("the list after a wheel fades in (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	await _settle(ui)
+	stub.show_line(Stub.line("Listed again.", seven))
+	_check("the list fades in on every line (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	await _settle(ui)
+	stub.show_line(Stub.line("Ring again.", three))
+	_check("a wheel after the list fades in (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	await _settle(ui)
+
+	stub.stop_dialogue()
+	stub.start()
+	await _settle(ui)
+	stub.show_line(Stub.line("A new dialogue.", three))
+	_check("the first wheel of the next dialogue fades in (got alpha %s)" % options.modulate.a, options.modulate.a == 0.0 and ui._fading(options))
+	await _free_stubbed(pair)
+
+
+## A point on the 1920 stage in the hub, [param reach] of the way from its centre (cx, hy) to its edge along
+## [param angle], in the ring's tilted plane.
+func _in_hub(angle: float, reach := 0.6) -> Vector2:
+	var g: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP)
+	var rad := deg_to_rad(angle)
+	return WHEEL.position + Vector2(g.cx + reach * g.inner * cos(rad), g.hy + WheelLayout.WHEEL.TILT * reach * g.inner * sin(rad))
+
+
+## A point on the 1920 stage 5 px beside the middle of [param slot]'s leader where it slants: off the line, which is
+## LEADER.WIDTH wide, and its edge, but inside the band LEADER.HIT wide that takes the mouse.
+func _beside_leader(slot: String) -> Vector2:
+	var leader: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP).slots[slot].leader
+	var p: PackedVector2Array = leader.points
+	var start: Vector2 = (p[0] + p[5]) / 2.0
+	var bend: Vector2 = (p[1] + p[4]) / 2.0
+	return WHEEL.position + leader.box.position + (start + bend) / 2.0 + (p[0] - p[5]).normalized() * 5.0
+
+
+## A point on the 1920 stage halfway across the gap between [param slot]'s leader's end and its label, 5 px below the
+## leader: in neither, but inside the band that takes the mouse.
+func _before_label(slot: String) -> Vector2:
+	var label: Dictionary = WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP).slots[slot].label
+	var x: float = label.x - GAP / 2.0 if label.align == "left" else label.x + label.width + GAP / 2.0
+	return WHEEL.position + Vector2(x, label.y + 5.0)
 
 
 ## One option takes the right-middle slot (section 4.1), and the keys reach only it.

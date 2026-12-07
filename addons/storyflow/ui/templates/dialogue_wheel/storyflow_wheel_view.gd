@@ -18,8 +18,9 @@ extends Control
 ## aligns and colours them, a label with a LabelSettings through a copy of its own ([method ink_label]).
 ##
 ## The Wheel makes a button for each option, Option1 to Option6, at its segment's box. A button takes a point on its
-## segment's polygon or in its label's box, so hovering or clicking either acts on the option. The rest of the Wheel
-## lets the mouse through. An option's segment, leader and label wear the hover colours while it is highlighted, so
+## segment's polygon, in its label's box, on its share of the hub or on the band along its leader line, the layout's
+## hubHit and leaderHit, so hovering or clicking any of them acts on the option. The two draw nothing. The rest of the
+## Wheel lets the mouse through: the slots no option takes, the stretches and the hub outside the options' slices. An option's segment, leader and label wear the hover colours while it is highlighted, so
 ## they agree with the pointer and the keys. The base highlights an option as the mouse enters it or first moves over
 ## it; a button's own hover state lights nothing.
 ##
@@ -47,17 +48,23 @@ const PREVIEW_OPTIONS := 6
 const OWN_SETTINGS := &"storyflow_own_label_settings"
 
 
-## One option's hit area: a button at its segment's box that takes a point on the segment's polygon or in its
-## label's box, so hovering or clicking either acts on the option. It draws nothing: the Wheel paints it.
+## One option's hit area: a button at its segment's box that takes a point on the segment's polygon, in its label's
+## box, on its share of the hub or on the band along its leader, so hovering or clicking any of them acts on the
+## option. It draws nothing: the Wheel paints it.
 class Segment extends Button:
 	## The segment's outline in this button's box.
 	var outline := PackedVector2Array()
+	## The option's share of the hub and the band along its leader line on to its label, each an outline in this
+	## button's box, past its edges: the layout's hubHit and leaderHit.
+	var hub_outline := PackedVector2Array()
+	var leader_outline := PackedVector2Array()
 	## The option's label, beside this button under the Wheel.
 	var label: Control = null
 
 	func _has_point(point: Vector2) -> bool:
-		if Geometry2D.is_point_in_polygon(point, outline):
-			return true
+		for shape in [outline, hub_outline, leader_outline]:
+			if Geometry2D.is_point_in_polygon(point, shape):
+				return true
 		return label != null and label.visible and label.get_rect().has_point(point + position)
 
 
@@ -245,9 +252,9 @@ static func ink_label(label: Label, ink: Color) -> void:
 	settings.font_color = ink
 
 
-## Places each option's button on its segment's box and its label at its anchor for this size: a right label left
-## aligned from its x, a left one right aligned up to its end, each centred on its y, since the scene grows it both
-## ways.
+## Places each option's button on its segment's box, with its share of the hub and the band along its leader in that
+## box, and its label at its anchor for this size: a right label left aligned from its x, a left one right aligned up to
+## its end, each centred on its y, since the scene grows it both ways.
 func _layout() -> void:
 	_geometry = WheelLayout.geometry(size.x, size.y, label_gap)
 	for i in _slots.size():
@@ -256,6 +263,8 @@ func _layout() -> void:
 		segment.position = part.box.position
 		segment.size = part.box.size
 		segment.outline = part.points
+		segment.hub_outline = _placed(part.hubHit, part.box.position)
+		segment.leader_outline = _placed(part.leaderHit, part.box.position)
 		var label: Label = _labels[i]
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if part.label.align == "left" else HORIZONTAL_ALIGNMENT_RIGHT
 		label.offset_left = part.label.x
@@ -521,9 +530,10 @@ func _draw_pointer(ink: Color) -> void:
 	draw_colored_polygon(turned * WheelLayout.pointer_points(_geometry), Color(ink, ink.a * _arrow))
 
 
-## [param shape]'s outline on the Wheel: its points, which are in its box, moved to the box's place.
-static func _placed(shape: Dictionary) -> PackedVector2Array:
-	return Transform2D(0.0, shape.box.position) * shape.points
+## [param shape]'s outline on the Wheel: its points, which are in its box, moved to the box's place. With
+## [param origin], measured from there instead.
+static func _placed(shape: Dictionary, origin := Vector2.ZERO) -> PackedVector2Array:
+	return Transform2D(0.0, shape.box.position - origin) * shape.points
 
 
 ## The alpha a shade [param layer] has at [param point], measured from its box's corner: by how far the point lies

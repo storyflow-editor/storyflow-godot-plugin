@@ -141,8 +141,9 @@ func _compare(label: String, actual, expected) -> void:
 		_:
 			_check_same(label, actual, expected)
 
-## The geometry in the golden's shape: the box and points of each slot, stretch, slot's leader and
-## leader's edge converted; every other value as it is.
+## The geometry in the golden's shape: the box and points of each slot, stretch, slot's leader,
+## leader's edge and the two shapes that take the mouse for a slot's option converted; every other
+## value as it is.
 func _geometry(g: Dictionary) -> Dictionary:
 	var out := g.duplicate()
 	for group in ["slots", "stretches"]:
@@ -161,8 +162,9 @@ func _shape(shape: Dictionary) -> Dictionary:
 		out.points = _points(shape.points)
 	if shape.has("leader"):
 		out.leader = _shape(shape.leader)
-	if shape.has("edge"):
-		out.edge = _shape(shape.edge)
+	for key in ["edge", "hubHit", "leaderHit"]:
+		if shape.has(key):
+			out[key] = _shape(shape[key])
 	return out
 
 ## A shade in the golden's shape: each layer's radii and centre as [x, y] and its stops' offsets as

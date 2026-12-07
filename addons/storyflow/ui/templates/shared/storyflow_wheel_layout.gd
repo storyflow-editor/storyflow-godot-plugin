@@ -27,7 +27,9 @@ extends RefCounted
 ##
 ## A leader line is [code]LEADER.WIDTH[/code] wide. It starts [code]LEADER.GAP[/code] outer radii
 ## outside its segment's middle, slants to its label's height [code]LEADER.REACH[/code] outer radii
-## beyond the ring's side, then runs level for [code]LEADER.TAIL[/code] outer radii.
+## beyond the ring's side, then runs level for [code]LEADER.TAIL[/code] outer radii. A band
+## [code]LEADER.HIT[/code] wide along it, on across the gap to its label, takes the mouse for its option:
+## the line is too thin to aim at.
 ##
 ## [code]HUB[/code] fills the hub top to bottom, from [code]HUB.COLOR[/code] at alpha
 ## [code]HUB.FAR[/code] to the rows' normal fill at alpha [code]HUB.NEAR[/code] ([method hub_fill]).
@@ -43,7 +45,7 @@ extends RefCounted
 ## outer edge, and along both sides of each leader line and past its end.
 const WHEEL := {
 	"OUTER": 0.48, "OUTER_W": 0.14, "INNER": 0.82, "TILT": 0.5, "RISE": 0.04, "GAP_DEG": 1.5, "ARC_POINTS": 8, "RIM": 1, "WIDTH": 1100, "HEIGHT": 320,
-	"LEADER": {"WIDTH": 2, "GAP": 0, "REACH": 0.4, "TAIL": 0.12},
+	"LEADER": {"WIDTH": 2, "GAP": 0, "REACH": 0.4, "TAIL": 0.12, "HIT": 16},
 	"HUB": {"COLOR": "#07090c", "FAR": 0.78, "NEAR": 0.26},
 	"SHADE": {"LIGHT": 0.22, "LIGHT_FROM": 0.86, "DARK": 0.45, "DARK_TO": 1.16},
 	"BACK": {"ALPHA": 0.55},
@@ -111,6 +113,12 @@ static func slots(count: int) -> Variant:
 ## ("left" or "right"). The label's [code]y[/code] is its vertical centre, since the runtime's
 ## wheelLabelCss centres a label on it, so a label of more lines grows up and down.
 ##
+## Two more shapes, each with a [code]box[/code] and [code]points[/code] the same way, draw nothing and
+## take the mouse for the slot's option. Its [code]hubHit[/code] is its share of the hub: a slice from
+## the hub's centre out along the inner arc its segment ends on, so the two make one wedge. Its
+## [code]leaderHit[/code] is a band LEADER.HIT wide along the leader line and on across the gap to the
+## label. The keys are the golden's, as the runtime names them.
+##
 ## [code]stretches[/code] holds the [code]top[/code] and [code]bottom[/code] stretches' boxes and points
 ## the same way.
 static func geometry(width: float, height: float, gap: float) -> Dictionary:
@@ -142,6 +150,10 @@ static func geometry(width: float, height: float, gap: float) -> Dictionary:
 			part["label"] = {"x": 0.0, "y": label_y, "width": _px3(maxf(0.0, edge)), "align": "right"}
 		part["leader"] = _leader(start, bend, end, side, lead.WIDTH / 2.0)
 		part["edge"] = _leader(start, bend, [end[0] + side * WHEEL.EDGE.WIDTH, end[1]], side, lead.WIDTH / 2.0 + WHEEL.EDGE.WIDTH)
+		var hub := [[_px3(cx), _px3(hy)]]
+		_arc(hub, cx, hy, inner, angles[0] + WHEEL.GAP_DEG / 2.0, angles[1] - WHEEL.GAP_DEG / 2.0)
+		part["hubHit"] = _shape(hub)
+		part["leaderHit"] = _leader(start, bend, [edge, end[1]], side, lead.HIT / 2.0)
 		parts[slot] = part
 	return {
 		"cx": _px3(cx), "cy": _px3(cy), "hy": _px3(hy), "outer": _px3(outer), "inner": _px3(inner),

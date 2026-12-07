@@ -11,7 +11,10 @@ extends "res://addons/storyflow/ui/templates/shared/storyflow_template_ui.gd"
 ## rows wear the OptionTemplate's own normal and hover boxes, as the base dresses rows. Only their text colours then
 ## come from the Wheel. The Line hangs above the Wheel's top, which stays put while the Wheel hides, or above the list's
 ## top, rising with it, as far above either as the scene puts it above the Wheel. The base, storyflow_template_ui.gd,
-## makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades.
+## makes the rows and does the keys, the highlight, the clicks, Back, Leave and the fades. When the next line's options
+## come while the Wheel's are shown, its new wheel takes the old one's place at full opacity, with no fade, so choosing
+## an option keeps the wheel up between lines. The options fade only as a wheel comes up, on a dialogue's first line,
+## after a line with no options or after the list, which fades on every line.
 
 const WheelView = preload("res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd")
 
@@ -57,6 +60,12 @@ func _show_state(state: StoryFlowDialogueState, how: String) -> void:
 		_ink_row(row)
 	_list.visible = listed
 	_hang_line()
+
+
+## The next line's wheel holds the one on screen: the Wheel shows options now, which it does only for one to six, and
+## the next line's fit it too.
+func _options_held(state: StoryFlowDialogueState) -> bool:
+	return _wheel.visible and WheelView.holds(state.options.size())
 
 
 func _option_controls() -> Array:
