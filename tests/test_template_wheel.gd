@@ -6,15 +6,17 @@ extends SceneTree
 ## inside a 1920x1080 SubViewport, walked as the parity contract walks it with the template's own input: a click on
 ## the stage twice, a click on the first option's segment, the mouse's first motion inside the next line's first
 ## segment and Enter, then Back. At each state every part shown sits where the sheet's section 6 measured it, with the
-## engine's Leave of ruling E7, every other part is absent and the labels sit beside their segments (section 4.4).
-## Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
+## engine's Leave of ruling E7, moved 32 lower as the sheet's changes since 2026-12-07 have it, every other part is
+## absent and the labels sit beside their segments (section 4.4). The Line, the labels and the rows' text wear the
+## black outline of those changes. Then, with tests/template_test_stub.gd: the options' hit areas, one option, seven and ten options in a list, keys
 ## past the count, the pointer following the highlight (section 4.6), the pointer where the highlight has it at once
 ## on a second initialize, a label_gap changed at run time, a press dragged off its segment and the colours the list
-## shares with the ring (section 7, item 2). Then three restyles the template still takes (a row box that takes no
+## shares with the ring (section 7, item 2), the wheel's dark back and its leaders' edges in Play's paint order. Then
+## three restyles the template still takes (a row box that takes no
 ## fill; a LabelSettings on the labels and on the rows' text; no OptionTemplate at all), story text shown as
 ## written and collapsed (E13) and a gamepad's D-pad going through the ring's options by index.
-## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there, an Inspector change
-## redrawing it and nothing else touched.
+## Last, the Wheel as the Godot editor runs it, out of the template: the ring it draws there with its back and edges,
+## an Inspector change redrawing it and nothing else touched.
 ##
 ## Run from the repository root:
 ##   godot --headless --audio-driver Dummy --script res://tests/test_template_wheel.gd
@@ -27,6 +29,7 @@ const Stub = preload("res://tests/template_test_stub.gd")
 const WheelLayout = preload("res://addons/storyflow/ui/templates/shared/storyflow_wheel_layout.gd")
 const SCENE := "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_dialogue_wheel.tscn"
 const PARITY := "res://tests/fixtures/dialogue-log-v1/parity"
+const GOLDEN := "res://tests/fixtures/wheel-golden.json"
 
 ## The parity story's lines, in the walk's order: narration, a speaker, three options, six options, the last line.
 const NARRATION := "b9568c11723c4fe883682894e51e5c40"
@@ -42,31 +45,36 @@ const EMPTY := Vector2(1500, 300)
 const PARTS := ["Line", "Wheel", "Option1", "Option2", "Option3", "Option4", "Option5", "Option6", "Back", "Leave"]
 ## Boxes sized by their text, held to 4 px. Every other part is held to 2.
 const TEXT_SIZED := ["Line"]
-## The sheet's section 6 at 1920x1080, with Leave at [W - 56, 1024] (E7). An option's rect is its segment's box.
-const LINE := Rect2(520, 667, 880, 27)
-const WHEEL := Rect2(410, 720, 1100, 320)
+## The sheet's section 6 at 1920x1080, with Leave at [W - 56, 1024] (E7), the Line, the Wheel and its options 32
+## lower. An option's rect is its segment's box.
+const LINE := Rect2(520, 699, 880, 27)
+const WHEEL := Rect2(410, 752, 1100, 320)
 const BACK := Rect2(24, 1024, 32, 32)
 const LEAVE := Rect2(1864, 1024, 32, 32)
-const RIGHT_TOP := Rect2(994.188, 806.083, 104.159, 40.552)
-const RIGHT_MIDDLE := Rect2(1074.838, 847.991, 38.481, 63.552)
-const RIGHT_BOTTOM := Rect2(994.188, 901.216, 104.159, 52.701)
+const RIGHT_TOP := Rect2(994.188, 838.083, 104.159, 40.552)
+const RIGHT_MIDDLE := Rect2(1074.838, 879.991, 38.481, 63.552)
+const RIGHT_BOTTOM := Rect2(994.188, 933.216, 104.159, 52.701)
 const THREE := {"Wheel": WHEEL, "Option1": RIGHT_TOP, "Option2": RIGHT_MIDDLE, "Option3": RIGHT_BOTTOM}
 const SIX := {"Wheel": WHEEL, "Option1": RIGHT_TOP, "Option2": RIGHT_MIDDLE, "Option3": RIGHT_BOTTOM,
-	"Option4": Rect2(821.653, 806.083, 104.159, 40.552), "Option5": Rect2(806.681, 847.991, 38.481, 63.552),
-	"Option6": Rect2(821.653, 901.216, 104.159, 52.701)}
+	"Option4": Rect2(821.653, 838.083, 104.159, 40.552), "Option5": Rect2(806.681, 879.991, 38.481, 63.552),
+	"Option6": Rect2(821.653, 933.216, 104.159, 52.701)}
 ## The space between a leader's end and its label (the Wheel's gap prop).
 const GAP := 16.0
 ## The labels on the 1920 stage (section 4.4): a right label starts at x 1209.472 and a left one at the Wheel's left
-## edge, both 300.528 wide, centred on y 772.925, 880 or 987.075 by their slot's row.
+## edge, both 300.528 wide, centred on y 804.925, 912 or 1019.075 by their slot's row.
 const RIGHT_LABEL_X := 1209.472
 const LABEL_WIDTH := 300.528
-const LABEL_Y := {"top": 772.925, "middle": 880.0, "bottom": 987.075}
-## The list of seven or more options (section 4.8): rows 40 tall and 16 apart, the column's bottom at y 1040, the
+const LABEL_Y := {"top": 804.925, "middle": 912.0, "bottom": 1019.075}
+## The list of seven or more options (section 4.8): rows 40 tall and 16 apart, the column's bottom at y 1072, the
 ## Line's bottom 26 above the list's top (the Column's gap of 16 and the Line's margin of 10).
 const ROW_HEIGHT := 40.0
 const ROW_GAP := 16.0
-const LIST_BOTTOM := 1040.0
+const LIST_BOTTOM := 1072.0
 const LINE_ABOVE := 26.0
+## The text outline the Line, the labels and the rows' text wear: the Godot outline size that shows 2 px of black
+## outside each glyph at 1080, as Play's 4 px stroke centred on the glyph's edge does. Measured on a capture: Godot
+## shows a quarter of the size outside the glyph, so 4 would show 1 px.
+const OUTLINE := 8
 
 var checks := 0
 var failures := 0
@@ -81,9 +89,19 @@ var scene: PackedScene
 class EditorWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd":
 	var fills := []
 	var pointers := []
+	var backs := []
+	var edges := []
 
 	func _in_editor() -> bool:
 		return true
+
+	func _draw_back(fill: Color, line: Color) -> void:
+		backs.append([fill, line])
+		super(fill, line)
+
+	func _draw_edge(part: Dictionary, ink: Color) -> void:
+		edges.append(ink)
+		super(part, ink)
 
 	func _draw_section(part: Dictionary, fill: Color) -> void:
 		fills.append(fill)
@@ -106,6 +124,28 @@ class InkedWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/sto
 	func _draw_pointer(ink: Color) -> void:
 		pointer_inks.append(ink)
 		super(ink)
+
+
+## The Wheel at run time, noting what it paints in order, for [method _test_back_and_edges]: the back with its two
+## colours, each section with its box and fill, each leader's edge with its box and colour, and the hub.
+class PaintedWheel extends "res://addons/storyflow/ui/templates/dialogue_wheel/storyflow_wheel_view.gd":
+	var painted := []
+
+	func _draw_back(fill: Color, line: Color) -> void:
+		painted.append(["back", fill, line])
+		super(fill, line)
+
+	func _draw_section(part: Dictionary, fill: Color) -> void:
+		painted.append(["section", part.box, fill])
+		super(part, fill)
+
+	func _draw_edge(part: Dictionary, ink: Color) -> void:
+		painted.append(["edge", part.edge.box, ink])
+		super(part, ink)
+
+	func _draw_hub() -> void:
+		painted.append(["hub"])
+		super()
 
 
 ## The Dialogue Wheel noting what the base reports instead of printing it, which fails the run.
@@ -143,6 +183,7 @@ func _initialize() -> void:
 		await _test_label_gap_at_run_time()
 		await _test_press_dragged_off()
 		await _test_shared_colours()
+		await _test_back_and_edges()
 		await _test_textured_rows()
 		await _test_label_settings_colours()
 		await _test_missing_option_template()
@@ -383,6 +424,16 @@ func _ink(label: Label) -> Color:
 	return label.label_settings.font_color if label.label_settings else label.get_theme_color("font_color")
 
 
+## Whether [param label] wears the template's text outline: [constant OUTLINE] in opaque black, from its LabelSettings
+## when it has one, else from its theme.
+func _outlined(label: Label) -> bool:
+	if label == null:
+		return false
+	if label.label_settings:
+		return label.label_settings.outline_size == OUTLINE and label.label_settings.outline_color == Color.BLACK
+	return label.get_theme_constant("outline_size") == OUTLINE and label.get_theme_color("font_outline_color") == Color.BLACK
+
+
 ## The options [param wheel] lights, by index.
 func _lit_options(wheel: Node) -> Array:
 	return range(6).filter(func(i: int) -> bool: return wheel._is_lit(i))
@@ -441,6 +492,9 @@ func _test_parity_walk() -> void:
 	await _settle(ui)
 	_check_parts(ui, "options-3", _with(THREE, chosen))
 	_check("options-3: the Line reads Mara's question", line.text == "Mara: So, what now?")
+	var look := line.label_settings
+	_check("the Line wears the black outline and keeps its shadow", _outlined(line)
+		and look.shadow_size == 6 and look.shadow_color == Color(0, 0, 0, 0.8) and look.shadow_offset == Vector2(0, 2))
 	_check_labels(ui, "options-3", ["Tell me what happened.", "I brought what you asked for.", "We should leave before dark."])
 	_check("options-3: nothing is lit and the pointer rests in the hub (section 7, item 3)",
 		not (wheel._is_lit(0) or wheel._is_lit(1) or wheel._is_lit(2)) and wheel._arrow == 0.0 and wheel._circle == 0.0)
@@ -463,6 +517,8 @@ func _test_parity_walk() -> void:
 		% [_lit_options(wheel), ui._highlight, wheel._arrow, wheel._angle],
 		_lit_options(wheel) == [0] and ui._highlight == 0 and wheel._arrow == 1.0 and wheel._circle == 1.0
 		and is_equal_approx(wheel._angle, WheelLayout.slot_angle("right-top")))
+	_check("options-6: every label wears the black outline, the lit one as the others",
+		range(6).all(func(i: int) -> bool: return _outlined(_part(ui, "OptionLabel%d" % (i + 1)) as Label)))
 	_key(KEY_ENTER)
 	_check("Enter then chooses it", _node(component) == LAST and _last_reply(component) == "Stay here.")
 	await _settle(ui)
@@ -556,6 +612,8 @@ func _test_listed_options() -> void:
 			_check("%d options: row Option%d reads its option at %s (got %s)" % [count, i + 1, _format(want), _format(rect)],
 				row is Button and _shown(row) and _near(rect, want, 2.0) and _row_text(row).text == texts[i])
 		_check("%d options: no row past the options" % count, _row(ui, "Option%d" % (count + 1)) == null)
+		_check("%d options: every row's text wears the black outline" % count,
+			range(count).all(func(i: int) -> bool: return _outlined(_row_text(_row(ui, "Option%d" % (i + 1))))))
 		var line := _part(ui, "Line").get_global_rect()
 		_check("%d options: the Line rises with the list, its bottom 26 above the list's top at %s (got %s)" % [count, top, _format(line)],
 			absf(line.end.y - (top - LINE_ABOVE)) <= 2.0 and absf(line.position.x - LINE.position.x) <= 2.0 and absf(line.size.x - LINE.size.x) <= 2.0)
@@ -579,6 +637,8 @@ func _test_listed_options() -> void:
 	_check("7 chooses the seventh", stub.calls == [["choose", "option-7"]])
 	_click(_center(_row(ui, "Option3")))
 	_check("a click on a row chooses its option", stub.calls.back() == ["choose", "option-3"])
+	_check("the row the mouse lights keeps the outline in the hover text", _ink(_row_text(_row(ui, "Option3"))) == _part(ui, "Wheel").hover_text
+		and _outlined(_row_text(_row(ui, "Option3"))))
 
 	stub.show_line(Stub.line("Back to three.", ["A.", "B.", "C."]))
 	await _settle(ui)
@@ -776,6 +836,71 @@ func _test_shared_colours() -> void:
 	await _free_stubbed(pair)
 
 
+## The sheet's changes since 2026-12-07, Back and Leader edge. Under every other part the back: the outer edge's
+## ellipse filled in back_fill and round it, just outside, a line EDGE.WIDTH wide in edge_color, the line's inner edge
+## running through the fill's own points so the two never overlap. Then each option's section followed by its leader's
+## edge, in edge_color whether the option is lit or not; the slots no option takes and the stretches have no edge. The
+## two colours default to the golden's dark, which the scene keeps.
+func _test_back_and_edges() -> void:
+	var golden = JSON.parse_string(FileAccess.get_file_as_string(GOLDEN))
+	var dark: Dictionary = golden.get("dark", {}) if golden is Dictionary else {}
+	var rgba := func(value) -> Color:
+		return Color(value[0] / 255.0, value[1] / 255.0, value[2] / 255.0, value[3]) if value is Array else Color.TRANSPARENT
+	var fresh := PaintedWheel.new()
+	_check("back_fill defaults to the golden's dark back (got %s)" % fresh.back_fill,
+		dark.has("back") and fresh.back_fill.is_equal_approx(rgba.call(dark.back)))
+	_check("edge_color defaults to the golden's dark line round the back and leader edge, which are one (got %s)" % fresh.edge_color,
+		dark.has("backEdge") and fresh.edge_color.is_equal_approx(rgba.call(dark.backEdge)) and fresh.edge_color.is_equal_approx(rgba.call(dark.leaderEdge)))
+	var defaults := [fresh.back_fill, fresh.edge_color]
+	fresh.free()
+	var restyle := func(root_node: Node):
+		_with_script(root_node.get_node("Stage").find_child("Wheel", true, false), PaintedWheel)
+	var pair := _stubbed(restyle)
+	var stub: Node = pair[0]
+	var ui: Node = pair[1]
+	var wheel = _part(ui, "Wheel")
+	_check("the scene keeps both defaults (got %s, %s)" % [wheel.back_fill, wheel.edge_color], [wheel.back_fill, wheel.edge_color] == defaults)
+	_move(EMPTY)
+	stub.show_line(Stub.line("Which way?", ["A.", "B.", "C."]))
+	await _settle(ui)
+	var g := WheelLayout.geometry(WHEEL.size.x, WHEEL.size.y, GAP)
+	var used: Array = WheelLayout.slots(3)
+	for lit in [-1, 0]:
+		var want := [["back", wheel.back_fill, wheel.edge_color]]
+		for i in used.size():
+			var part: Dictionary = g.slots[used[i]]
+			want.append(["section", part.box, wheel.hover_fill if i == lit else wheel.normal_fill])
+			want.append(["edge", part.edge.box, wheel.edge_color])
+		for slot in WheelLayout.slots(6):
+			if not used.has(slot):
+				want.append(["section", g.slots[slot].box, wheel.disabled_fill])
+		want.append(["section", g.stretches.top.box, wheel.disabled_fill])
+		want.append(["section", g.stretches.bottom.box, wheel.disabled_fill])
+		want.append(["hub"])
+		wheel.painted.clear()
+		wheel.queue_redraw()
+		await process_frame
+		# The pointer's motion can draw it more than once in the frame: every draw must be the same.
+		var draws := []
+		for i in maxi(1, wheel.painted.size() / want.size()):
+			draws.append_array(want)
+		_check("%s, the Wheel paints the back first, then each option's section and its leader's edge, the edge in edge_color, then the rest and the hub, each time it draws (got %s)"
+			% ["with none lit" if lit < 0 else "with Option1 lit", wheel.painted], wheel.painted == draws)
+		if lit < 0:
+			_key(KEY_DOWN)
+	var rings: Array = wheel._back_rings()
+	var box := WheelLayout.back_rect(g)
+	var width: float = WheelLayout.WHEEL.EDGE.WIDTH
+	var centre := Vector2(g.cx, g.cy)
+	var radii := Vector2(g.outer, WheelLayout.WHEEL.TILT * g.outer)
+	var on := func(points: PackedVector2Array, grow: float) -> bool:
+		return not points.is_empty() and Array(points).all(func(p: Vector2) -> bool: return absf(((p - centre) / (radii + Vector2(grow, grow))).length() - 1.0) < 0.0001)
+	_check("the back's fill is the outer edge's ellipse about the ring's centre, and its line runs from there to that ellipse grown by EDGE.WIDTH, WheelLayout.back_rect's",
+		rings.size() == 2 and rings[0].size() == rings[1].size() and on.call(rings[0], 0.0) and on.call(rings[1], width)
+		and box.get_center().is_equal_approx(centre) and box.size.is_equal_approx(2.0 * (radii + Vector2(width, width))))
+	await _free_stubbed(pair)
+
+
 ## [param node], a node of the scene out of the tree, running [param script] with every saved value it had.
 func _with_script(node: Node, script: Script) -> Node:
 	var exports := {}
@@ -962,12 +1087,16 @@ func _test_editor_preview() -> void:
 		drawn.append_array(ring)
 	_check("in the Godot editor the Wheel draws six options' sections in the normal fill, then the two stretches in the disabled fill, each time it draws (got %s)" % [wheel.fills],
 		draws > 0 and wheel.fills == drawn)
+	_check("the back under it in back_fill and edge_color, each time it draws (got %s)" % [wheel.backs],
+		wheel.backs.size() == draws and wheel.backs.all(func(inks: Array) -> bool: return inks == [wheel.back_fill, wheel.edge_color]))
+	_check("and the six leaders' edges in edge_color (got %s)" % [wheel.edges],
+		wheel.edges.size() == 6 * draws and wheel.edges.all(func(ink: Color) -> bool: return ink == wheel.edge_color))
 	_check("with the pointer at rest in the hub (got %s)" % [wheel.pointers],
 		draws > 0 and wheel.pointers.all(func(state: Array) -> bool: return state == [0.0, 0.0, 0.0]))
 	_check("it makes no buttons (got %s)" % [_child_names(wheel)], _child_names(wheel) == children)
 	_check("and connects nothing", wheel.resized.get_connections().is_empty())
 	_check("and leaves its exports and its labels as the scene holds them", _saved(wheel) == held)
-	for property in ["normal_fill", "hover_fill", "disabled_fill", "hover_text", "hub_color", "label_gap"]:
+	for property in ["normal_fill", "hover_fill", "disabled_fill", "hover_text", "hub_color", "label_gap", "back_fill", "edge_color"]:
 		var was = wheel.get(property)
 		wheel.fills.clear()
 		wheel.set(property, Color("#20a0ff80") if was is Color else was + 4.0)

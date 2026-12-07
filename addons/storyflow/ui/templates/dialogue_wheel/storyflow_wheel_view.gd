@@ -9,9 +9,11 @@ extends Control
 ## runtime-layout.js, for this Control's size and [member label_gap]. Every colour comes from the exports below, which
 ## the template's list of seven or more options wears too, so one value restyles both. As in Play, the rims take the
 ## normal fill with its alpha and the hub's near edge takes its colour, while the pointer takes the hover text colour.
-## Neither the rims nor the pointer has a colour of its own. [method _draw] paints in the order Play appends the parts:
-## each option's segment, its shade and its leader; the slots no option takes and the two stretches that close the ring,
-## each with its shade; the hub; the outer rim, then the inner one; the pointer's rest circle, then its arrow. The
+## Neither the rims nor the pointer has a colour of its own. The back and the leaders' edges, which keep the wheel
+## readable over a light scene, take [member back_fill] and [member edge_color]. [method _draw] paints in the order
+## Play appends the parts: the back, its fill and then the line round it; each option's segment, its shade, its
+## leader's edge and its leader; the slots no option takes and the two stretches that close the ring, each with its
+## shade; the hub; the outer rim, then the inner one; the pointer's rest circle, then its arrow. The
 ## labels are the Labels OptionLabel1 to OptionLabel6 under it, whose font and size the scene sets: the Wheel places,
 ## aligns and colours them, a label with a LabelSettings through a copy of its own ([method ink_label]).
 ##
@@ -94,6 +96,18 @@ class Segment extends Button:
 @export var hub_color := Color("#07090c"):
 	set(value):
 		hub_color = value
+		queue_redraw()
+## The back's fill, under the whole ring and its hub, inside the outer edge's ellipse. It defaults to the layout's
+## BACK_COLOR, black at WHEEL.BACK.ALPHA.
+@export var back_fill := Color(0, 0, 0, 0.55):
+	set(value):
+		back_fill = value
+		queue_redraw()
+## The dark edge: the line round the back, just outside the ring, and along both sides of each leader and past its
+## end, the same in every state. It defaults to the layout's EDGE_COLOR, black at WHEEL.EDGE.ALPHA.
+@export var edge_color := Color(0, 0, 0, 0.8):
+	set(value):
+		edge_color = value
 		queue_redraw()
 ## The space between a leader's end and its label. At run time a change places the labels again.
 @export var label_gap := 16.0:
@@ -352,24 +366,27 @@ func _draw() -> void:
 	_draw_pointer(hover_text)
 
 
-## What the Godot editor shows: the ring at rest with [constant PREVIEW_OPTIONS] options and none lit, for this
-## Control's size and the exports. It sets only the unsaved geometry the drawing reads. The pointer rests, since
-## nothing in the editor moves it, and no label is touched, so the ring shows no text.
+## What the Godot editor shows: the ring at rest, its back and its leaders' edges included, with
+## [constant PREVIEW_OPTIONS] options and none lit, for this Control's size and the exports. It sets only the unsaved
+## geometry the drawing reads. The pointer rests, since nothing in the editor moves it, and no label is touched, so the
+## ring shows no text.
 func _draw_preview() -> void:
 	_geometry = WheelLayout.geometry(size.x, size.y, label_gap)
 	_draw_ring(WheelLayout.slots(PREVIEW_OPTIONS), func(_index: int) -> bool: return false)
 	_draw_pointer(hover_text)
 
 
-## The ring with an option on each of [param slots], in order: each option's segment in the hover fill where
-## [param lit] says so for its index and in the normal fill otherwise, with its shade and its leader; the slots no
-## option takes and the two stretches, each with its shade; the hub; the outer rim, then the inner one, both in the
-## normal fill.
+## The ring with an option on each of [param slots], in order: under everything the back; each option's segment in
+## the hover fill where [param lit] says so for its index and in the normal fill otherwise, with its shade, its
+## leader's edge and its leader; the slots no option takes and the two stretches, each with its shade; the hub; the
+## outer rim, then the inner one, both in the normal fill.
 func _draw_ring(slots: Array, lit: Callable) -> void:
+	_draw_back(back_fill, edge_color)
 	for i in slots.size():
 		var part: Dictionary = _geometry.slots[slots[i]]
 		var fill: Color = hover_fill if lit.call(i) else normal_fill
 		_draw_section(part, fill)
+		_draw_edge(part, edge_color)
 		draw_colored_polygon(_placed(part.leader), WheelLayout.leader_color(fill))
 	for slot in _all_slots:
 		if not slots.has(slot):
@@ -379,6 +396,42 @@ func _draw_ring(slots: Array, lit: Callable) -> void:
 	_draw_hub()
 	_draw_rim("outer", normal_fill)
 	_draw_rim("inner", normal_fill)
+
+
+## The back: [param fill] inside the outer edge's ellipse about the ring's centre, and [param line] in the band from
+## there out to the ellipse WheelLayout.back_rect gives, EDGE.WIDTH larger every way, as the runtime's wheelBackCss
+## draws its border inward and stops its fill at it. The band's inner edge runs through the fill's own points, so the
+## two meet with no gap and never overlap.
+func _draw_back(fill: Color, line: Color) -> void:
+	var rings := _back_rings()
+	var inside: PackedVector2Array = rings[0]
+	var outside: PackedVector2Array = rings[1]
+	draw_colored_polygon(inside, fill)
+	var count := inside.size()
+	var points := inside + outside
+	var colors := PackedColorArray()
+	colors.resize(points.size())
+	colors.fill(line)
+	var indices := PackedInt32Array()
+	for i in count:
+		var j := (i + 1) % count
+		indices.append_array([i, count + i, j, j, count + i, count + j])
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, points, colors)
+
+
+## The back's two ellipses, as [code][inside, outside][/code]: the outer edge's, which the fill takes, and the one
+## WheelLayout.back_rect gives, EDGE.WIDTH larger every way, point for point.
+func _back_rings() -> Array:
+	var box := WheelLayout.back_rect(_geometry)
+	var width: float = WheelLayout.WHEEL.EDGE.WIDTH
+	var radii := box.size / 2.0
+	return [_ellipse(box.get_center(), radii - Vector2(width, width)), _ellipse(box.get_center(), radii)]
+
+
+## A slot's leader's dark edge in [param ink]: its [code]edge[/code], the leader's outline EDGE.WIDTH wider on each
+## side and longer at its end, under the leader and the same in every state.
+func _draw_edge(part: Dictionary, ink: Color) -> void:
+	draw_colored_polygon(_placed(part.edge), ink)
 
 
 ## A segment or a stretch in [param fill], its shade over it: the light, then the shadow.

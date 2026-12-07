@@ -11,12 +11,16 @@
 line_spacing = 0.0
 font_size = 23
 font_color = Color(0.988235, 0.996078, 1, 1)
+outline_size = 8
+outline_color = Color(0, 0, 0, 1)
 shadow_size = 6
 shadow_color = Color(0, 0, 0, 0.8)
 shadow_offset = Vector2(0, 2)
 
 [sub_resource type="Theme" id="Theme_options"]
+Label/colors/font_outline_color = Color(0, 0, 0, 1)
 Label/constants/line_spacing = 0
+Label/constants/outline_size = 8
 Label/font_sizes/font_size = 20
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
@@ -49,9 +53,9 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -440.0
-offset_top = -386.0
+offset_top = -354.0
 offset_right = 440.0
-offset_bottom = -386.0
+offset_bottom = -354.0
 grow_horizontal = 2
 grow_vertical = 0
 text = "Mara: So, what now?"
@@ -78,9 +82,9 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -550.0
-offset_top = -360.0
+offset_top = -328.0
 offset_right = 550.0
-offset_bottom = -40.0
+offset_bottom = -8.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
@@ -91,6 +95,8 @@ disabled_fill = Color(0.509804, 0.568627, 0.635294, 0.2)
 normal_text = Color(0.988235, 0.992157, 0.996078, 1)
 hover_text = Color(1, 0.541176, 0.121569, 1)
 hub_color = Color(0.027451, 0.0352941, 0.0470588, 1)
+back_fill = Color(0, 0, 0, 0.55)
+edge_color = Color(0, 0, 0, 0.8)
 label_gap = 16.0
 
 [node name="OptionLabel1" type="Label" parent="Stage/Options/Wheel"]
@@ -139,9 +145,9 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -550.0
-offset_top = -40.0
+offset_top = -8.0
 offset_right = 550.0
-offset_bottom = -40.0
+offset_bottom = -8.0
 grow_horizontal = 2
 grow_vertical = 0
 theme_override_constants/separation = 16

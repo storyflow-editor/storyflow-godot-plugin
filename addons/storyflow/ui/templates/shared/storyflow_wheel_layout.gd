@@ -35,12 +35,25 @@ extends RefCounted
 ## nothing at [code]SHADE.LIGHT_FROM[/code] of the outer edge's ellipse to [code]SHADE.LIGHT[/code] at
 ## the edge. Over the light, its shadow is black, from [code]SHADE.DARK[/code] at the hub's edge to
 ## nothing at [code]SHADE.DARK_TO[/code] times the hub's ellipse.
+##
+## [code]BACK[/code] and [code]EDGE[/code] keep the wheel readable over a light scene and leave it as it
+## is over a dark one. The back lies under the whole ring and its hub: black at [code]BACK.ALPHA[/code]
+## inside the outer edge's ellipse ([method back_rect]). The edge is a line, black at
+## [code]EDGE.ALPHA[/code] and [code]EDGE.WIDTH[/code] wide: round the back, just outside the ring's
+## outer edge, and along both sides of each leader line and past its end.
 const WHEEL := {
 	"OUTER": 0.48, "OUTER_W": 0.14, "INNER": 0.82, "TILT": 0.5, "RISE": 0.04, "GAP_DEG": 1.5, "ARC_POINTS": 8, "RIM": 1, "WIDTH": 1100, "HEIGHT": 320,
 	"LEADER": {"WIDTH": 2, "GAP": 0, "REACH": 0.4, "TAIL": 0.12},
 	"HUB": {"COLOR": "#07090c", "FAR": 0.78, "NEAR": 0.26},
 	"SHADE": {"LIGHT": 0.22, "LIGHT_FROM": 0.86, "DARK": 0.45, "DARK_TO": 1.16},
+	"BACK": {"ALPHA": 0.55},
+	"EDGE": {"WIDTH": 1.5, "ALPHA": 0.8},
 }
+
+## The back's fill and the edge's colour, the line round the back and along each leader: black at
+## [code]BACK.ALPHA[/code] and at [code]EDGE.ALPHA[/code].
+const BACK_COLOR := Color(0.0, 0.0, 0.0, WHEEL.BACK.ALPHA)
+const EDGE_COLOR := Color(0.0, 0.0, 0.0, WHEEL.EDGE.ALPHA)
 
 ## The wheel's pointer, as runtime-layout.js gives it: at rest a circle in the hub, dimmed to
 ## [code]REST_OPACITY[/code]; with an option highlighted an arrowhead out of the hub, pointing to the
@@ -92,10 +105,11 @@ static func slots(count: int) -> Variant:
 ## bounding box on the widget. Its [code]points[/code] are the segment's outline in that box, along the
 ## outer arc about the ring's centre and back along the inner one about the hub's. Its
 ## [code]leader[/code], the line from the segment to the label, has a [code]box[/code] and
-## [code]points[/code] the same way. Its [code]label[/code] runs from [code]x[/code], its left edge,
-## across [code]width[/code], its text aligned as [code]align[/code] says ("left" or "right"). The
-## label's [code]y[/code] is its vertical centre, since the runtime's wheelLabelCss centres a label on
-## it, so a label of more lines grows up and down.
+## [code]points[/code] the same way, and so has its [code]edge[/code], the leader's dark edge: the same
+## line EDGE.WIDTH wider on each side and longer at its end. Its [code]label[/code] runs from
+## [code]x[/code], its left edge, across [code]width[/code], its text aligned as [code]align[/code] says
+## ("left" or "right"). The label's [code]y[/code] is its vertical centre, since the runtime's
+## wheelLabelCss centres a label on it, so a label of more lines grows up and down.
 ##
 ## [code]stretches[/code] holds the [code]top[/code] and [code]bottom[/code] stretches' boxes and points
 ## the same way.
@@ -126,7 +140,8 @@ static func geometry(width: float, height: float, gap: float) -> Dictionary:
 			part["label"] = {"x": _px3(edge), "y": label_y, "width": _px3(maxf(0.0, width - edge)), "align": "left"}
 		else:
 			part["label"] = {"x": 0.0, "y": label_y, "width": _px3(maxf(0.0, edge)), "align": "right"}
-		part["leader"] = _leader(start, bend, end, side)
+		part["leader"] = _leader(start, bend, end, side, lead.WIDTH / 2.0)
+		part["edge"] = _leader(start, bend, [end[0] + side * WHEEL.EDGE.WIDTH, end[1]], side, lead.WIDTH / 2.0 + WHEEL.EDGE.WIDTH)
 		parts[slot] = part
 	return {
 		"cx": _px3(cx), "cy": _px3(cy), "hy": _px3(hy), "outer": _px3(outer), "inner": _px3(inner),
@@ -163,6 +178,17 @@ static func leader_color(fill: Color) -> Color:
 ## [code]HUB.COLOR[/code] at both ends for a fill that isn't a hex colour; every Color here counts.
 static func hub_fill(fill: Color) -> Array:
 	return [Color(Color.html(WHEEL.HUB.COLOR), WHEEL.HUB.FAR), Color(fill, WHEEL.HUB.NEAR)]
+
+
+## The back on [param g] ([method geometry]'s), under everything else of the wheel: the box of the
+## outer edge's ellipse about the ring's centre (cx, cy), squashed to TILT, grown by EDGE.WIDTH on
+## every side. The back's fill takes the ellipse inside that line and the line takes the band between
+## the two ellipses, as the runtime's wheelBackCss draws its border inward and stops its fill at it,
+## so the two never add up.
+static func back_rect(g: Dictionary) -> Rect2:
+	var w: float = WHEEL.EDGE.WIDTH
+	var r: float = g.outer
+	return Rect2(_px3(g.cx - r - w), _px3(g.cy - WHEEL.TILT * r - w), _px3(2.0 * (r + w)), _px3(2.0 * (WHEEL.TILT * r + w)))
 
 
 ## The hub on [param g] ([method geometry]'s): the box of the inner edge's ellipse about the hub's
@@ -302,11 +328,10 @@ static func _direction(a: Array, b: Array, side: float) -> Array:
 
 
 ## A leader line on the [param side] (1 right, -1 left) from [param s] to its bend [param b] and on to
-## its end [param e]. It is the outline of a line LEADER.WIDTH wide: half that, h, along each step's
-## normal n at its ends, mitred at the bend by h (n1 + n2) / (1 + n1 . n2). A leader never turns back
-## on itself, so that never divides by 0.
-static func _leader(s: Array, b: Array, e: Array, side: float) -> Dictionary:
-	var h: float = WHEEL.LEADER.WIDTH / 2.0
+## its end [param e]. It is the outline of a line 2 [param h] wide: h along each step's normal n at
+## its ends, mitred at the bend by h (n1 + n2) / (1 + n1 . n2). A leader never turns back on itself,
+## so that never divides by 0.
+static func _leader(s: Array, b: Array, e: Array, side: float, h: float) -> Dictionary:
 	var d1 := _direction(s, b, side)
 	var d2 := _direction(b, e, side)
 	var n1 := [-d1[1], d1[0]]

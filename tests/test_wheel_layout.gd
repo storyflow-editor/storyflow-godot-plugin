@@ -43,7 +43,7 @@ func _check_same(label: String, actual, expected) -> void:
 
 func _test_golden(golden: Dictionary) -> void:
 	# A key the golden gains fails here until this test compares it.
-	_check_same("the golden's keys", _sorted(golden.keys()), _sorted(["source", "WHEEL", "WHEEL_POINTER", "slots", "angles", "turns", "leaderColors", "hubFills", "cases"]))
+	_check_same("the golden's keys", _sorted(golden.keys()), _sorted(["source", "WHEEL", "WHEEL_POINTER", "slots", "angles", "turns", "leaderColors", "hubFills", "dark", "cases"]))
 	_check_same("the golden comes from runtime-layout.js", golden.get("source"), "src/renderer/runtime/runtime-layout.js")
 	_compare("WHEEL", Layout.WHEEL, golden.WHEEL)
 	_compare("WHEEL_POINTER", Layout.WHEEL_POINTER, golden.WHEEL_POINTER)
@@ -70,6 +70,8 @@ func _test_golden(golden: Dictionary) -> void:
 			var fill = Layout.hub_fill(Color.html(pair[0]))
 			_compare("hub_fill(%s)" % pair[0], fill.map(_rgba) if fill is Array else fill, [pair[1].far, pair[1].near])
 	_check("the golden has hex fills to compare", hex_fills > 0)
+	var dark := {"back": _rgba(Layout.BACK_COLOR), "backEdge": _rgba(Layout.EDGE_COLOR), "leaderEdge": _rgba(Layout.EDGE_COLOR)}
+	_compare("dark", dark, golden.dark)
 	for wheel_case in golden.cases:
 		_test_case(wheel_case)
 
@@ -84,6 +86,7 @@ func _test_case(wheel_case: Dictionary) -> void:
 		shade["stretch-" + stretch] = _shade(Layout.shade(g, g.stretches[stretch].box))
 	var actual := {
 		"geometry": _geometry(g),
+		"back": {"box": _rect(Layout.back_rect(g)), "edge": Layout.WHEEL.EDGE.WIDTH},
 		"hub": _rect(Layout.hub_rect(g)),
 		"rims": {"outer": _rect(Layout.rim_rect(g, "outer")), "inner": _rect(Layout.rim_rect(g, "inner"))},
 		"pointer": {
@@ -138,8 +141,8 @@ func _compare(label: String, actual, expected) -> void:
 		_:
 			_check_same(label, actual, expected)
 
-## The geometry in the golden's shape: the box and points of each slot, stretch and slot's leader
-## converted; every other value as it is.
+## The geometry in the golden's shape: the box and points of each slot, stretch, slot's leader and
+## leader's edge converted; every other value as it is.
 func _geometry(g: Dictionary) -> Dictionary:
 	var out := g.duplicate()
 	for group in ["slots", "stretches"]:
@@ -158,6 +161,8 @@ func _shape(shape: Dictionary) -> Dictionary:
 		out.points = _points(shape.points)
 	if shape.has("leader"):
 		out.leader = _shape(shape.leader)
+	if shape.has("edge"):
+		out.edge = _shape(shape.edge)
 	return out
 
 ## A shade in the golden's shape: each layer's radii and centre as [x, y] and its stops' offsets as
