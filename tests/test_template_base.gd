@@ -294,6 +294,7 @@ func _initialize() -> void:
 	await _test_glyph_caches_stay_put()
 	await _test_back_and_leave()
 	await _test_keys()
+	await _test_enter_goes_on()
 	await _test_pointer_and_wheel()
 	await _test_clicks()
 	await _test_options_fade()
@@ -685,7 +686,7 @@ func _test_keys() -> void:
 	_check("keys do nothing while the options fade in", _node(component) == OPTIONS_3 and ui.highlights.is_empty() and viewport.gui_get_focus_owner() == null)
 	await _settle(ui)
 	_key(KEY_ENTER)
-	_check("Enter with no highlight does nothing", _node(component) == OPTIONS_3)
+	_check("Enter with options shown and none highlighted does nothing", _node(component) == OPTIONS_3)
 	_key(KEY_7)
 	_check("7 on a line with 3 options does nothing", _node(component) == OPTIONS_3)
 	_key(KEY_SPACE, true, false)
@@ -729,6 +730,69 @@ func _test_keys() -> void:
 	_key(KEY_SPACE)
 	_check("Space goes on from the last line, which ends the dialogue", not component.is_dialogue_active())
 	await _dispose(component)
+
+
+## Enter and Keypad Enter choose the highlighted option once the options take input; otherwise they do what Space
+## does: go on from a line that can, else nothing. A held Enter's repeats do nothing, as a held Space's do. The
+## templates have no reveal, so Space and Enter never finish one.
+func _test_enter_goes_on() -> void:
+	var component := _start()
+	var ui := _ui(component)
+	await _settle(ui)
+	_key(KEY_ENTER, true, false)
+	_check("Enter goes on from a line that can", _node(component) == SPEAKER)
+	_check("and is marked handled", viewport.is_input_handled())
+	var repeat := InputEventKey.new()
+	repeat.keycode = KEY_ENTER
+	repeat.physical_keycode = KEY_ENTER
+	repeat.pressed = true
+	repeat.echo = true
+	viewport.push_input(repeat)
+	_check("a held Enter's repeat does not go on again", _node(component) == SPEAKER)
+	_key(KEY_ENTER, false, true)
+	_key(KEY_KP_ENTER)
+	_check("Keypad Enter goes on from a line that can", _node(component) == OPTIONS_3)
+	await process_frame
+	_move(_center(ui.rows[1]))
+	_check("hover highlights an option while the options fade in", _highlight_is(ui, 1) and ui.options.modulate.a < 1.0)
+	_key(KEY_ENTER)
+	_key(KEY_KP_ENTER)
+	_check("Enter and Keypad Enter do nothing while the options fade in, with one highlighted",
+		_node(component) == OPTIONS_3 and _highlight_is(ui, 1))
+	_move(EMPTY)
+	await _settle(ui)
+	_check("with nothing highlighted", _highlight_is(ui, -1))
+	_key(KEY_ENTER)
+	_key(KEY_KP_ENTER)
+	_check("Enter and Keypad Enter with options shown and none highlighted do nothing", _node(component) == OPTIONS_3)
+	var three := _option_texts(component)
+	_key(KEY_DOWN)
+	_key(KEY_KP_ENTER)
+	_check("Keypad Enter chooses the highlighted option", _node(component) == OPTIONS_6 and _last_reply(component) == three[0])
+	await _dispose(component)
+	# A line that can't go on: Enter does nothing, as Space does.
+	var stub: Node = Stub.new()
+	viewport.add_child(stub)
+	ui = template_scene.instantiate()
+	ui.initialize_with_component(stub)
+	viewport.add_child(ui)
+	stub.start()
+	var stuck: Object = Stub.line("A line that waits.")
+	stuck.can_advance = false
+	stub.show_line(stuck)
+	await _settle(ui)
+	_key(KEY_ENTER)
+	_key(KEY_KP_ENTER)
+	_key(KEY_SPACE)
+	_check("Enter, Keypad Enter and Space do nothing on a line that can't go on", stub.calls.is_empty())
+	stub.show_line(Stub.line("A line that goes on."))
+	await _settle(ui)
+	_key(KEY_ENTER)
+	_check("Enter on a line that can goes on", stub.calls == [["advance"]])
+	viewport.remove_child(ui)
+	ui.free()
+	viewport.remove_child(stub)
+	stub.free()
 
 
 func _test_pointer_and_wheel() -> void:

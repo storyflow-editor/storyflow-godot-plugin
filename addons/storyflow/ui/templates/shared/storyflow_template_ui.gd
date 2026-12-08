@@ -30,12 +30,13 @@ extends Control
 ## nothing. A control the game focused during the dialogue keeps it. While a dialogue runs, keys are read in
 ## _input and marked handled:
 ## 1 to 9 choose, Up and Down move the highlight (with none, Down takes the first option and Up the last;
-## neither wraps), Enter or F choose the highlighted option, Space goes on from a line that can and Escape
-## leaves. A key labelled Up, Down, Enter, F, Space or Escape goes by its label, and so does every key of
-## the keypad: its digits choose only while NumLock is on, and with NumLock off its 8, 2 and Enter act as
-## Up, Down and Enter while its other keys are left to the game. Any other key is read as a digit by its
-## place on the top row, so the digits work on any layout. A key pressed or the wheel turned with Ctrl,
-## Alt or Meta held is left to the game, unhandled; Shift changes nothing. A gamepad goes by the InputMap,
+## neither wraps), F chooses the highlighted option, Enter chooses it too or with none does what Space does,
+## Space goes on from a line that can and Escape leaves. A key labelled Up, Down, Enter, F, Space or Escape
+## goes by its label, and so does every key of the keypad: its digits choose only while NumLock is on, and
+## with NumLock off its 8, 2 and Enter act as Up, Down and Enter while its other keys are left to the game.
+## Any other key is read as a digit by its place on the top row, so the digits work on any layout. A key
+## pressed or the wheel turned with Ctrl, Alt or Meta held is left to the game, unhandled; Shift changes
+## nothing. A gamepad goes by the InputMap,
 ## where Godot's default puts the D-pad and the left stick on ui_up and ui_down. While ui_accept holds no pad
 ## button, as by default, the pad's A (its south button) is ui_accept too; a game that maps a pad button there
 ## gets that button alone. While a dialogue runs its pad events are read in _input too: ui_up and ui_down
@@ -823,7 +824,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if code == KEY_ESCAPE:
 		leave()
-	elif code == KEY_SPACE:
+	elif code == KEY_SPACE or ((code == KEY_ENTER or code == KEY_KP_ENTER) and (_highlight < 0 or _options_wait())):
+		# Enter with no option to choose does what Space does.
 		advance()
 	elif _options_wait():
 		return
