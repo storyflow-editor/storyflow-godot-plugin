@@ -1,0 +1,1155 @@
+[
+  {
+    "name": "a live entry follows its line in place",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi there",
+          "blocks": [
+            "An aside"
+          ]
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi there",
+            "blocks": [
+              "An aside"
+            ]
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "the same content changes nothing",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": [
+            "An aside"
+          ]
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": [
+              "An aside"
+            ]
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": [
+            "An aside"
+          ]
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": [
+              "An aside"
+            ]
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 0
+      }
+    ]
+  },
+  {
+    "name": "another node's line leaves the live entry alone",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Ren",
+          "text": "Hello",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 0
+      }
+    ]
+  },
+  {
+    "name": "an empty line adds nothing, and the line filled in later is not entered",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 0,
+          "live": null
+        },
+        "changes": 0
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Filled in later",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 0,
+          "live": null
+        },
+        "changes": 0
+      }
+    ]
+  },
+  {
+    "name": "the cap drops the oldest entries",
+    "limit": 3,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "B text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "C",
+          "speaker": "Mara",
+          "text": "C text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "D",
+          "speaker": "Mara",
+          "text": "D text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "B",
+            "speaker": "Mara",
+            "text": "B text",
+            "blocks": []
+          },
+          {
+            "seq": 3,
+            "kind": "line",
+            "nodeId": "C",
+            "speaker": "Mara",
+            "text": "C text",
+            "blocks": []
+          },
+          {
+            "seq": 4,
+            "kind": "line",
+            "nodeId": "D",
+            "speaker": "Mara",
+            "text": "D text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 4,
+          "live": 4
+        },
+        "changes": 4
+      },
+      {
+        "op": "reply",
+        "text": "Bye"
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 3,
+            "kind": "line",
+            "nodeId": "C",
+            "speaker": "Mara",
+            "text": "C text",
+            "blocks": []
+          },
+          {
+            "seq": 4,
+            "kind": "line",
+            "nodeId": "D",
+            "speaker": "Mara",
+            "text": "D text",
+            "blocks": []
+          },
+          {
+            "seq": 5,
+            "kind": "reply",
+            "text": "Bye"
+          }
+        ],
+        "mark": {
+          "seq": 5,
+          "live": 4
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "a restore whose live entry the cap dropped enters its line anew",
+    "limit": 2,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "mark",
+        "as": "at A"
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "B text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "C",
+          "speaker": "Mara",
+          "text": "C text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "B",
+            "speaker": "Mara",
+            "text": "B text",
+            "blocks": []
+          },
+          {
+            "seq": 3,
+            "kind": "line",
+            "nodeId": "C",
+            "speaker": "Mara",
+            "text": "C text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 3,
+          "live": 3
+        },
+        "changes": 3
+      },
+      {
+        "op": "restore",
+        "mark": "at A"
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 3,
+          "live": null
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 4,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 4,
+          "live": 4
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "a restore to a line that showed nothing does not enter it",
+    "limit": 2,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "Q",
+          "speaker": "Mara",
+          "text": "",
+          "blocks": []
+        }
+      },
+      {
+        "op": "mark",
+        "as": "at Q"
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "B text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "C",
+          "speaker": "Mara",
+          "text": "C text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "B",
+            "speaker": "Mara",
+            "text": "B text",
+            "blocks": []
+          },
+          {
+            "seq": 3,
+            "kind": "line",
+            "nodeId": "C",
+            "speaker": "Mara",
+            "text": "C text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 3,
+          "live": 3
+        },
+        "changes": 3
+      },
+      {
+        "op": "restore",
+        "mark": "at Q"
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 3,
+          "live": null
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "Q",
+          "speaker": "Mara",
+          "text": "Q, now with text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 3,
+          "live": null
+        },
+        "changes": 0
+      }
+    ]
+  },
+  {
+    "name": "a restore whose live entry is kept follows its line in place",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "mark",
+        "as": "at A"
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "B text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text",
+            "blocks": []
+          },
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "B",
+            "speaker": "Mara",
+            "text": "B text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 2
+        },
+        "changes": 2
+      },
+      {
+        "op": "restore",
+        "mark": "at A"
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text, changed",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text, changed",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 1
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "a restore that drops nothing changes nothing, and its line is live again",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text",
+          "blocks": []
+        }
+      },
+      {
+        "op": "mark",
+        "as": "at A"
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "Q",
+          "speaker": "Mara",
+          "text": "",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": null
+        },
+        "changes": 1
+      },
+      {
+        "op": "restore",
+        "mark": "at A"
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 0
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "A text, changed",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "A text, changed",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "clear starts the count again",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": []
+        }
+      },
+      {
+        "op": "reply",
+        "text": "Stay"
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          },
+          {
+            "seq": 2,
+            "kind": "reply",
+            "text": "Stay"
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 1
+        },
+        "changes": 2
+      },
+      {
+        "op": "clear"
+      },
+      {
+        "op": "expect",
+        "entries": [],
+        "mark": {
+          "seq": 0,
+          "live": null
+        },
+        "changes": 1
+      },
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "Hello",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "B",
+            "speaker": "Mara",
+            "text": "Hello",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "an empty reply adds nothing",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "leave"
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Stay or go?",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Stay or go?",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "reply",
+        "text": ""
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Stay or go?",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 0
+      },
+      {
+        "op": "reply",
+        "text": "Stay"
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Stay or go?",
+            "blocks": []
+          },
+          {
+            "seq": 2,
+            "kind": "reply",
+            "text": "Stay"
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 1
+        },
+        "changes": 1
+      }
+    ]
+  },
+  {
+    "name": "enter without leave freezes the previous entry",
+    "limit": 200,
+    "ops": [
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 1,
+          "live": 1
+        },
+        "changes": 1
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Hi, again",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          },
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi, again",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": 2
+        },
+        "changes": 1
+      },
+      {
+        "op": "enter"
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "B",
+          "speaker": "Mara",
+          "text": "",
+          "blocks": []
+        }
+      },
+      {
+        "op": "present",
+        "line": {
+          "nodeId": "A",
+          "speaker": "Mara",
+          "text": "Changed",
+          "blocks": []
+        }
+      },
+      {
+        "op": "expect",
+        "entries": [
+          {
+            "seq": 1,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi",
+            "blocks": []
+          },
+          {
+            "seq": 2,
+            "kind": "line",
+            "nodeId": "A",
+            "speaker": "Mara",
+            "text": "Hi, again",
+            "blocks": []
+          }
+        ],
+        "mark": {
+          "seq": 2,
+          "live": null
+        },
+        "changes": 0
+      }
+    ]
+  }
+]

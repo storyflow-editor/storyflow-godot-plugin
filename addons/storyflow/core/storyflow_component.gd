@@ -9,6 +9,7 @@ const StoryFlowCharacter = preload("res://addons/storyflow/core/storyflow_charac
 const StoryFlowCharacterData = preload("res://addons/storyflow/core/storyflow_character_data.gd")
 const StoryFlowDataAssetAccess = preload("res://addons/storyflow/core/storyflow_data_asset_access.gd")
 const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_data_asset_store.gd")
+const StoryFlowDialogueLog = preload("res://addons/storyflow/core/storyflow_dialogue_log.gd")
 const StoryFlowDialogueOption = preload("res://addons/storyflow/core/storyflow_dialogue_option.gd")
 const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
 const StoryFlowEvaluator = preload("res://addons/storyflow/core/storyflow_evaluator.gd")
@@ -84,6 +85,11 @@ signal script_ended(script_path_name: String)
 signal error_occurred(message: String)
 signal background_image_changed(image_path: String)
 signal audio_play_requested(audio_path: String, loop: bool)
+## The dialogue log changed: read [method get_dialogue_log] to redraw it.
+## A handler only reads the log; any call that changes the dialogue (choose, advance, stop, start or Back) is
+## deferred with [method Object.call_deferred], because the signal fires in the middle of the component's own work:
+## inside [method select_option], before a line's [signal dialogue_updated] and before [signal dialogue_restored].
+signal dialogue_log_changed()
 
 # =============================================================================
 # Internal State
@@ -119,6 +125,8 @@ var _audio_advance_allow_skip: bool = false
 var _dialogue_entry_serial: int = 0
 var _restored_dialogue_serial: int = -1
 var _current_speaker_path: String = ""
+## Each line as shown and each reply chosen, kept after the dialogue ends: the next start clears it.
+var _dialogue_log: StoryFlowDialogueLog = StoryFlowDialogueLog.new()
 
 ## Whether THIS component currently holds a registration on the manager's active-dialogue count.
 ##
@@ -151,6 +159,7 @@ func _ready() -> void:
 	_audio = StoryFlowAudioController.new()
 	_audio.initialize(self, dialogue_audio_bus, dialogue_volume_db)
 	_audio.playback_finished.connect(_on_dialogue_audio_finished)
+	_dialogue_log.changed.connect(func(): dialogue_log_changed.emit())
 	_build_dispatch_table()
 
 
@@ -303,6 +312,12 @@ func start_dialogue_with_script(path: String) -> void:
 	if starting_generation != _session_generation or _rollback != registration or not _counted_dialogue_start:
 		return
 
+	# The last dialogue's log stayed readable until now. This one's starts empty, before its UI is made,
+	# and a listener of the clear may stop or restart the dialogue.
+	_dialogue_log.clear()
+	if starting_generation != _session_generation:
+		return
+
 	# Create dialogue UI (use built-in default if none assigned)
 	var ui_scene: PackedScene = dialogue_ui_scene
 	if not ui_scene:
@@ -440,6 +455,9 @@ func select_option(option_id: String) -> void:
 	var source_handle := StoryFlowHandles.source(dialogue_node_id, option_id)
 	var walk_depth := _context.call_stack.size()
 	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
+		# Only a wire takes the story off the line: the log adds the reply, and the line's entry keeps what it showed.
+		_dialogue_log.reply(state.find_option(option_id).text)
+		_dialogue_log.leave()
 		_walk_now(_process_next_node.bind(source_handle))
 		_end_called_scripts_left_without_a_line(walk_depth)
 
@@ -458,6 +476,7 @@ func select_option(option_id: String) -> void:
 			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
+			_present_to_dialogue_log(_context.current_dialogue_state)
 			dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -509,6 +528,8 @@ func advance_dialogue() -> void:
 	_is_processing_chain = true
 	_dialogue_dirty = false
 	var walk_depth := _context.call_stack.size()
+	# The header's wire takes the story off the line, whose log entry keeps what it showed.
+	_dialogue_log.leave()
 	_walk_now(_process_next_node.bind(header_handle))
 	_end_called_scripts_left_without_a_line(walk_depth)
 	_is_processing_chain = false
@@ -523,6 +544,7 @@ func advance_dialogue() -> void:
 			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
+			_present_to_dialogue_log(_context.current_dialogue_state)
 			dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -568,6 +590,7 @@ func resume_dialogue() -> void:
 		return
 	_context.is_paused = false
 	if _context.is_waiting_for_input:
+		_present_to_dialogue_log(_context.current_dialogue_state)
 		dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -640,7 +663,7 @@ func _rollback_capture_state() -> Dictionary:
 	return {"version": 1, "revision": _rollback.revision, "session": _session_generation, "context": context_data, "globals": scope.get_global_variables(),
 		"characters": characters, "overlay": scope.get_data_asset_overlay(), "used": scope.get_used_once_only_options(),
 		"presentation": presentation, "rng": _rollback.rng_state, "audio": audio,
-		"waitingAudio": _waiting_for_audio_advance, "audioSkip": _audio_advance_allow_skip}
+		"waitingAudio": _waiting_for_audio_advance, "audioSkip": _audio_advance_allow_skip, "log": _dialogue_log.mark()}
 
 
 func _rollback_prepare_state(data: Dictionary, recovery: bool) -> Dictionary:
@@ -825,6 +848,14 @@ func _rollback_commit_state(prepared: Dictionary, recovery: bool) -> bool:
 	return true
 
 
+## Back's part of the dialogue log, once the commit succeeded: the log drops what came after the mark the
+## restored line's snapshot took, and the restored line is presented, so its entry follows it again.
+func _rollback_restore_log(mark: Variant) -> void:
+	if mark is Dictionary:
+		_dialogue_log.restore(mark)
+	_present_to_dialogue_log(_context.current_dialogue_state)
+
+
 ## The actual player, including a paused line or audio retained after dialogue ends.
 func get_current_dialogue_audio_player() -> AudioStreamPlayer:
 	return _audio.get_player() if _audio else null
@@ -841,6 +872,15 @@ func get_dialogue_audio_playback_serial() -> int:
 ## Get the current dialogue state.
 func get_current_dialogue() -> StoryFlowDialogueState:
 	return _context.current_dialogue_state
+
+
+## The dialogue log: each line as shown and each reply chosen, oldest first, as copies. A line is
+## [code]{"seq", "kind": "line", "node_id", "speaker", "text", "blocks"}[/code] with its blocks a
+## [PackedStringArray]; a reply is [code]{"seq", "kind": "reply", "text"}[/code]. It keeps the
+## newest 200 entries, stays readable after the dialogue ends and is cleared by the next start.
+## [signal dialogue_log_changed] tells of each change.
+func get_dialogue_log() -> Array:
+	return _dialogue_log.entries()
 
 
 ## Check if dialogue is currently active.
@@ -2455,8 +2495,18 @@ func _handle_dialogue(node: Dictionary) -> void:
 	# Check if this is a fresh entry or returning from a Set* node
 	var is_fresh_entry := _context.entering_dialogue_via_edge
 	_context.entering_dialogue_via_edge = false
+	var by_set := _context.returning_to_line_by_set
+	_context.returning_to_line_by_set = false
 	if is_fresh_entry:
 		_dialogue_entry_serial += 1
+
+	# The log enters a fresh line and another line than the one on screen. A walk back to the line on screen enters
+	# it only from one of the Set nodes StoryFlow Editor walks back from, and only while the log follows no line, as
+	# when the story left the line for that Set node. Every other walk back shows the line again without entering it.
+	var on_screen := _context.current_dialogue_state
+	if is_fresh_entry or on_screen == null or on_screen.node_id != node.get("id", "") \
+			or (by_set and _dialogue_log.mark().live == null):
+		_dialogue_log.enter()
 
 	# A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way
 	# are never returned to, and a story that loops back through Run Flow (a menu's Back, a shop)
@@ -2526,6 +2576,7 @@ func _handle_dialogue(node: Dictionary) -> void:
 	var tags_snapshot: Array = _context.current_dialogue_state.tags.duplicate() if is_fresh_entry else []
 
 	# Broadcast update
+	_present_to_dialogue_log(_context.current_dialogue_state)
 	dialogue_updated.emit(_context.current_dialogue_state)
 
 	# Fire dialogue tags — presentation cues emitted once per tag, in authored
@@ -4423,6 +4474,17 @@ func _data_asset_trace_value(value: StoryFlowVariant, data: Dictionary) -> Strin
 # Set Node End Handling (special no-outgoing-edge behavior)
 # =============================================================================
 
+## The Set nodes StoryFlow Editor's runtime walks back from when nothing follows them, to the line their exec input
+## comes from. Play Audio, Set Background Image and the array and map entry nodes end its walk there instead.
+const SET_NODES_BACK_TO_THE_LINE := [
+	StoryFlowTypes.NodeType.SET_BOOL, StoryFlowTypes.NodeType.SET_INT, StoryFlowTypes.NodeType.SET_FLOAT,
+	StoryFlowTypes.NodeType.SET_STRING, StoryFlowTypes.NodeType.SET_ENUM, StoryFlowTypes.NodeType.SET_IMAGE,
+	StoryFlowTypes.NodeType.SET_CHARACTER, StoryFlowTypes.NodeType.SET_DATA, StoryFlowTypes.NodeType.SET_AUDIO,
+	StoryFlowTypes.NodeType.SET_MAP, StoryFlowTypes.NodeType.SET_CHARACTER_VAR,
+	StoryFlowTypes.NodeType.SET_DATA_ASSET_VARIABLE,
+]
+
+
 func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 	# Check if there's an outgoing edge
 	var out_edge: Dictionary = _context.current_script.find_connection_by_source_handle(source_handle)
@@ -4448,6 +4510,10 @@ func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 			var source_id: String = conn.get("source", "")
 			var source_node: Dictionary = _context.current_script.get_node(source_id)
 			if not source_node.is_empty() and source_node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+				# StoryFlow Editor's runtime walks back only from these Set nodes, to the line their exec input
+				# comes from, and its log may enter that line again (see _handle_dialogue).
+				_context.returning_to_line_by_set = node.get("type", -1) in SET_NODES_BACK_TO_THE_LINE \
+					and _context.current_script.find_input_edge(node.get("id", ""), "0").get("source", "") == source_id
 				_process_node(source_node)
 				return
 
@@ -4772,7 +4838,23 @@ func _rebuild_and_emit_dialogue() -> void:
 	var current_node: Dictionary = _context.current_script.get_node(dialogue_node_id)
 	if not current_node.is_empty() and current_node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
 		_context.current_dialogue_state = _build_dialogue_state(current_node)
+		_present_to_dialogue_log(_context.current_dialogue_state)
 		dialogue_updated.emit(_context.current_dialogue_state)
+
+
+## The line as the dialogue log takes it, before each dialogue_updated: its speaker, text and blocks as shown.
+## So a listener of that signal already reads the line in the log. As in StoryFlow Editor's runtime, the log leaves
+## out a text block with no authored text, which the line's state still holds; a block with authored text goes in
+## as shown, even when it shows nothing. The line's node data says what was authored, after a Back too.
+func _present_to_dialogue_log(state: StoryFlowDialogueState) -> void:
+	if not state:
+		return
+	var definitions: Array = _context.current_script.get_node(state.node_id).get("data", {}).get("textBlocks", [])
+	var blocks := PackedStringArray()
+	for block in state.text_blocks:
+		if not str(_rollback_find_entry(definitions, block.id).get("text", "")).is_empty():
+			blocks.append(block.text)
+	_dialogue_log.present(state.node_id, state.character.name if state.character else "", state.text, blocks)
 
 
 func _flush_deferred_dialogue_update() -> void:

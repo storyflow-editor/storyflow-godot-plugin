@@ -82,12 +82,23 @@ foreach ($testName in @('driver', 'runtime', 'analyzer', 'component')) {
         $failed = 1
     }
 }
-foreach ($testName in @('nested_reference_interpolation', 'data_reference_nodes', 'data_asset_override_localization', 'script_nesting', 'loop_parity', 'array_node_parity', 'switch_on_enum_value', 'boolean_memo', 'float_to_int', 'switch_on_enum', 'random_branch_weights', 'save_float_precision', 'run_flow_depth', 'processing_depth', 'live_sync_status', 'live_sync_reconcile', 'dialogue_rollback', 'dialogue_rollback_safety', 'dialogue_rollback_ui', 'dialogue_input_pins')) {
+foreach ($testName in @('nested_reference_interpolation', 'data_reference_nodes', 'data_asset_override_localization', 'script_nesting', 'loop_parity', 'array_node_parity', 'switch_on_enum_value', 'boolean_memo', 'float_to_int', 'switch_on_enum', 'random_branch_weights', 'save_float_precision', 'run_flow_depth', 'processing_depth', 'live_sync_status', 'live_sync_reconcile', 'dialogue_rollback', 'dialogue_rollback_safety', 'dialogue_rollback_ui', 'dialogue_input_pins', 'dialogue_log_model', 'dialogue_log', 'wheel_layout')) {
     $testOutput = @(& $GodotExe --headless --quit-after 600 --path $repoRoot --script "res://tests/test_$testName.gd" 2>&1)
     $testCode = $LASTEXITCODE
     $testOutput | ForEach-Object { Write-Output $_ }
     $testText = $testOutput -join [Environment]::NewLine
     if ($testCode -ne 0 -or $testText -match 'SCRIPT ERROR:|FAIL:' -or ($testName -like 'dialogue_rollback*' -and $testText -match '\bERROR:') -or $testText -notmatch 'checks, 0 failures') {
+        $failed = 1
+    }
+}
+# The dialogue templates play in a SubViewport with real frames, fades and pushed input, so every
+# test_template_*.gd runs with the lipsync bounds and fails on any error line.
+foreach ($testFile in Get-ChildItem -Path $PSScriptRoot -Filter 'test_template_*.gd' | Where-Object { $_.Extension -eq '.gd' } | Sort-Object Name) {
+    $testOutput = @(& $GodotExe --headless --audio-driver Dummy --max-fps 120 --quit-after 7200 --path $repoRoot --script "res://tests/$($testFile.Name)" 2>&1)
+    $testCode = $LASTEXITCODE
+    $testOutput | ForEach-Object { Write-Output $_ }
+    $testText = $testOutput -join [Environment]::NewLine
+    if ($testCode -ne 0 -or $testText -match 'SCRIPT ERROR:|\bERROR:|FAIL:' -or $testText -notmatch 'checks, 0 failures') {
         $failed = 1
     }
 }
