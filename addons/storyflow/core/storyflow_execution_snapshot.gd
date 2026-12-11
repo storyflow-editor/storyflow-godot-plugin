@@ -10,7 +10,7 @@ const MAX_BYTES := 32 * 1024 * 1024
 ## Equal-shaped native containers expose only pairwise identity. Bound that work too.
 const MAX_MEMO_COMPARISONS := 200000
 const VALUE_FIELDS := ["type", "_bool_value", "_int_value", "_float_value", "_string_value", "string_key", "string_is_literal", "_array_storage", "_map_storage"]
-const NODE_FIELDS := ["cached_output", "detached_map_output", "loop_index", "loop_array", "loop_initialized", "loop_keys", "loop_values", "loop_key", "loop_value", "loop_text_is_resolved", "output_values", "output_arrays", "output_types", "has_output_values"]
+const NODE_FIELDS := ["cached_output", "detached_map_output", "loop_index", "loop_array", "loop_initialized", "loop_keys", "loop_values", "loop_key", "loop_value", "loop_text_is_resolved", "has_dialogue_media", "dialogue_image", "dialogue_audio", "dialogue_character", "dialogue_speaker", "output_values", "output_arrays", "output_types", "has_output_values"]
 const CALL_FIELDS := ["script_path", "return_node_id", "saved_variables", "saved_flow_stack", "saved_loop_stack", "saved_node_runtime_states"]
 var bytes: int = 0
 var failure: String = ""

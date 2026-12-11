@@ -110,6 +110,14 @@ const IN_IMAGE_INPUT := "image-image-input"
 const IN_AUDIO_INPUT := "audio-audio-input"
 const IN_CHARACTER_INPUT := "character-character-input"
 
+# Dialogue node media inputs and the outputs giving what its line showed
+const IN_IMAGE_REF := "image-image-ref"
+const IN_AUDIO_REF := "audio-audio-ref"
+const IN_CHARACTER_REF := "character-character-ref"
+const OUT_IMAGE_OUT := "image-image-out"
+const OUT_AUDIO_OUT := "audio-audio-out"
+const OUT_CHARACTER_OUT := "character-character-out"
+
 # =============================================================================
 # Data Type Suffixes (for detecting data edges)
 # =============================================================================

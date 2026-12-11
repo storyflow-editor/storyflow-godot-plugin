@@ -245,6 +245,7 @@ enum NodeType {
 	GET_DATA,
 	SET_DATA,
 	BLOCK_ROLLBACK,
+	SWITCH_ON_ENUM_VALUE,
 }
 
 enum VariableType {
@@ -343,6 +344,7 @@ static var _node_type_map: Dictionary = {
 	"setEnum": NodeType.SET_ENUM,
 	"equalEnum": NodeType.EQUAL_ENUM,
 	"switchOnEnum": NodeType.SWITCH_ON_ENUM,
+	"switchOnEnumValue": NodeType.SWITCH_ON_ENUM_VALUE,
 	"randomBranch": NodeType.RANDOM_BRANCH,
 	"blockRollback": NodeType.BLOCK_ROLLBACK,
 
@@ -659,7 +661,7 @@ static func is_logic_node(node_type: NodeType) -> bool:
 # Boolean Memo Detection
 # =============================================================================
 
-## The node types whose cached_output is a DERIVED BOOLEAN and nothing else - the set the
+## The node types whose cached_output is a memoized BOOLEAN and nothing else - the set the
 ## boolean memo in evaluate_boolean_from_node actually serves, and the only set a mid-chain
 ## invalidation may touch.
 ##
@@ -667,16 +669,17 @@ static func is_logic_node(node_type: NodeType) -> bool:
 ## from its element zero, so a bool-ARRAY op's output pin is BOOLEAN-typed too. A value predicate
 ## would wipe it, which is the exact bug this list exists to stop.
 ##
-## DERIVED is the whole criterion. Every type here computes its boolean from INPUTS, so an
-## upstream .sfd write can change the right answer and a memo held across that write is a stale
-## one. Deliberately absent:
-##  - getBool / setBool, and the forEach loop element sources: their value comes from variable or
-##    loop storage, which no .sfd write touches, and a forEach node's cached_output IS the live
-##    loop element (clearing it blanks the loop-element pin mid-iteration).
+## A WRITE CAN CHANGE THE ANSWER is the whole criterion, so a memo held across a write is a stale
+## one. The derived types compute their boolean from INPUTS, which a variable, character or .sfd
+## write upstream can change; getBool / setBool read variable storage, which every variable write
+## changes (the reference runtime keeps no memo for them, reading the variable on every pull).
+## Deliberately absent:
+##  - the forEach loop element sources: a forEach node's cached_output IS the live loop element
+##    (clearing it blanks the loop-element pin mid-iteration).
 ##  - getCharacterVar / setCharacterVar, runScript, the .sfd accessors, getMapValue / hasMapKey:
 ##    each answers booleans through evaluate_boolean_from_node, but their cached_output doubles
-##    as a TYPED output pin carrying arrays and maps, and the last three are excluded from the
-##    memo on the read side anyway.
+##    as a TYPED output pin carrying arrays and maps, and that function never memoizes any of
+##    them anyway.
 ##  - every array-op node (addTo/removeFrom/clear/setElement): not boolean producers at all, and
 ##    their cached_output is the op's result pin.
 ##
@@ -684,6 +687,8 @@ static func is_logic_node(node_type: NodeType) -> bool:
 ## node OUTPUTS live outside that structure there, which is why the HTML runtime cannot have the
 ## bug a blunt clear reintroduces here.
 static var _boolean_memo_node_types: Array[NodeType] = [
+	# Variable reads - their memo holds the old value once a Set writes the variable
+	NodeType.GET_BOOL, NodeType.SET_BOOL,
 	# Boolean logic
 	NodeType.NOT_BOOL, NodeType.AND_BOOL, NodeType.OR_BOOL, NodeType.EQUAL_BOOL,
 	# Integer comparisons

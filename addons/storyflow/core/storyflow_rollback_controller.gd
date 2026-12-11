@@ -152,6 +152,7 @@ func go_back() -> Dictionary:
 	diagnostics.entries = history.size()
 	diagnostics.bytes = retained_bytes
 	# Keep the busy gate during callbacks. A listener may replace this entire session.
+	owner._rollback_restore_log(target.get("log"))
 	owner.dialogue_restored.emit(owner._context.current_dialogue_state)
 	busy = false
 	if active and owner._rollback == self:

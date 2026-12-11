@@ -8,10 +8,11 @@ const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_d
 const StoryFlowExecutionContext = preload("res://addons/storyflow/core/storyflow_execution_context.gd")
 const StoryFlowHandles = preload("res://addons/storyflow/core/storyflow_handles.gd")
 const StoryFlowLocalization = preload("res://addons/storyflow/core/storyflow_localization.gd")
+const StoryFlowNodeRuntimeState = preload("res://addons/storyflow/core/storyflow_node_runtime_state.gd")
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Evaluator for StoryFlow node graph expressions.
+## Evaluator for StoryFlow Editor node graph expressions.
 ##
 ## Evaluators retrieve data from nodes WITHOUT executing them.
 ## They recursively resolve input connections to compute values.
@@ -122,9 +123,14 @@ func evaluate_boolean_from_node(node_id: String, source_handle: String = "") -> 
 		or node_type == StoryFlowTypes.NodeType.GET_CHARACTER_VAR \
 		or node_type == StoryFlowTypes.NodeType.SET_CHARACTER_VAR
 
-	# Check cache first (map + .sfd reads excluded — see the two flags above)
+	# A Run Script answers a different boolean on each of its outputs, and the memo is one slot
+	# per node, so its reads are never memoized either: one output would answer for the next.
+	# (A Get Map Value's value and isValid are the other such pair, unmemoized as a map read.)
+	var is_per_output_read := node_type == StoryFlowTypes.NodeType.RUN_SCRIPT
+
+	# Check cache first (map, .sfd and per-output reads excluded — see the three flags above)
 	var node_state := _context.get_node_state(node_id)
-	if not is_map_read and not is_live_variable_read and node_state.cached_output != null:
+	if not is_map_read and not is_live_variable_read and not is_per_output_read and node_state.cached_output != null:
 		var cached: StoryFlowVariant = node_state.cached_output
 		if cached.type == StoryFlowTypes.VariableType.BOOLEAN:
 			_context.evaluation_depth -= 1
@@ -351,7 +357,7 @@ func evaluate_boolean_from_node(node_id: String, source_handle: String = "") -> 
 
 	# A failed read's display fallback is not a resolved value. Reevaluate it on the next
 	# pull so a Data Asset Set observes the failure instead of accepting a cached false.
-	if not is_map_read and not is_live_variable_read and failures_before == _context.resolution_failures:
+	if not is_map_read and not is_live_variable_read and not is_per_output_read and failures_before == _context.resolution_failures:
 		node_state.cached_output = StoryFlowVariant.from_bool(result)
 
 	# Trace the wire-name (type_string), not the SCREAMING enum key — the
@@ -456,8 +462,11 @@ func evaluate_integer_from_node(node_id: String, source_handle: String = "") -> 
 			result = 1 if input else 0
 
 		StoryFlowTypes.NodeType.FLOAT_TO_INT:
-			var input := evaluate_float_input(node_id, StoryFlowHandles.IN_FLOAT, _get_data_float(data, "value", 0.0))
-			result = floori(input)
+			# Math.round, as the editor converts: the nearest integer, an exact half toward positive
+			# infinity (2.5 -> 3, -2.5 -> -2), where roundi takes it away from zero. Unwired is 0.
+			var input := evaluate_float_input(node_id, StoryFlowHandles.IN_FLOAT, 0.0)
+			var whole := floorf(input)
+			result = int(whole) + (1 if input - whole >= 0.5 else 0)
 
 		StoryFlowTypes.NodeType.STRING_TO_INT:
 			var input := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, _get_data_string(data, "value"))
@@ -921,6 +930,29 @@ func evaluate_string_from_node(node_id: String, source_handle: String = "") -> S
 			# image input first, then the dropdown value (matches HTML runtime).
 			result = evaluate_string_input(node_id, StoryFlowHandles.IN_IMAGE_INPUT, _get_data_string(data, "value"))
 
+		StoryFlowTypes.NodeType.PLAY_AUDIO:
+			# As an audio source the node exposes the audio it plays: connected
+			# audio input first, then the dropdown value (matches HTML runtime).
+			result = evaluate_string_input(node_id, StoryFlowHandles.IN_AUDIO_INPUT, _get_data_string(data, "value"))
+
+		StoryFlowTypes.NodeType.DIALOGUE:
+			# The Image, Character and Audio outputs give what the line showed, or what it would
+			# show when it was never shown (the HTML runtime's _cachedImage etc.). Those values
+			# already passed this ladder's tail, or are asset keys and character references.
+			var media := _context.get_node_state(node_id)
+			if not media.has_dialogue_media:
+				media = StoryFlowNodeRuntimeState.new()
+				evaluate_dialogue_media(node, media)
+			if source_handle.ends_with(StoryFlowHandles.OUT_IMAGE_OUT):
+				result = media.dialogue_image
+			elif source_handle.ends_with(StoryFlowHandles.OUT_CHARACTER_OUT):
+				result = media.dialogue_character
+			elif source_handle.ends_with(StoryFlowHandles.OUT_AUDIO_OUT):
+				result = media.dialogue_audio
+			else:
+				_context.resolution_failures += 1
+			result_is_resolved = true
+
 		StoryFlowTypes.NodeType.GET_AUDIO, \
 		StoryFlowTypes.NodeType.SET_AUDIO:
 			var variable := _find_variable(data, StoryFlowTypes.VariableType.AUDIO, false)
@@ -1176,8 +1208,12 @@ func evaluate_enum_from_node(node_id: String, source_handle: String = "") -> Str
 	return result
 
 
+## As the editor converts: only a wired input converts, so unwired is "" whatever the node
+## carries. The index clamps into the list, and with no list there is nothing to convert into.
 func _evaluate_int_to_enum(node_id: String, data: Dictionary) -> String:
-	var int_val := evaluate_integer_input(node_id, StoryFlowHandles.IN_INTEGER, _get_data_int(data, "value", 0))
+	if _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_INTEGER).is_empty():
+		return ""
+	var int_val := evaluate_integer_input(node_id, StoryFlowHandles.IN_INTEGER, 0)
 	var enum_values := _resolve_conversion_enum_values(node_id, data)
 	if enum_values.is_empty():
 		return ""
@@ -1185,8 +1221,12 @@ func _evaluate_int_to_enum(node_id: String, data: Dictionary) -> String:
 	return str(enum_values[clamped_index])
 
 
+## As the editor converts: unwired is "", a wired string matching a value passes through, and
+## any other gives the list's first value.
 func _evaluate_string_to_enum(node_id: String, data: Dictionary) -> String:
-	var str_val := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, _get_data_string(data, "value"))
+	if _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_STRING).is_empty():
+		return ""
+	var str_val := evaluate_string_input(node_id, StoryFlowHandles.IN_STRING, "")
 	var enum_values := _resolve_conversion_enum_values(node_id, data)
 	if enum_values.has(str_val):
 		return str_val
@@ -1496,9 +1536,9 @@ func resolve_map_input(node: Dictionary, option_id: String) -> Dictionary:
 
 ## [method resolve_map_input] with an EXPLICIT target handle suffix instead of
 ## one built from the node's keyType/valueType data. Needed for runScript map
-## parameters, whose handles ("map-param-{id}") carry no K/V types — the
-## editor's scriptInterface does not bake them in (mirrors the Unreal port's
-## ResolveMapInputVariableByHandle). Same result contract as resolve_map_input.
+## parameters, whose handles ("map-{keyType}-{valueType}-param-{id}") take their
+## K/V types from the parameter, not from the node's data (mirrors the Unreal
+## port's ResolveMapInputVariableByHandle). Same result contract as resolve_map_input.
 func resolve_map_input_by_handle(node: Dictionary, handle_suffix: String) -> Dictionary:
 	var unresolved := {"map": null, "kind": MAP_SOURCE_UNRESOLVED, "is_global": false, "variable": {}}
 	if not _context or not _context.current_script or node.is_empty():
@@ -1612,11 +1652,10 @@ func resolve_map_input_by_handle(node: Dictionary, handle_suffix: String) -> Dic
 			if character_path.is_empty():
 				_context.resolution_failures += 1
 				return unresolved
-			var normalized_path := StoryFlowCharacter.normalize_path(character_path)
-			if not _characters.has(normalized_path):
+			var character := _character_at(character_path)
+			if not character:
 				_context.resolution_failures += 1
 				return unresolved
-			var character: StoryFlowCharacter = _characters[normalized_path]
 			var variable_name: String = source_data.get("variableName", "")
 			if variable_name.is_empty() or not character.variables.has(variable_name):
 				_context.resolution_failures += 1
@@ -1836,6 +1875,9 @@ func process_boolean_chain(node_id: String) -> void:
 				var source2_id: String = edge2.get("source", "")
 				if source2_id != "":
 					process_boolean_chain(source2_id)
+			# Then refresh the node itself, as every other arm does: its own memo may predate a write
+			node_state.cached_output = null
+			evaluate_boolean_from_node(node_id, "")
 
 		StoryFlowTypes.NodeType.BRANCH:
 			# Process the condition input
@@ -1875,6 +1917,12 @@ func process_boolean_chain(node_id: String) -> void:
 			# poison-cache fix). No-op: the subsequent evaluate_boolean_from_node
 			# (with the correct handle) evaluates fresh — the loop handler clears
 			# the evaluation cache at the start of every iteration.
+			pass
+
+		StoryFlowTypes.NodeType.FOR_EACH_BOOL_LOOP:
+			# The node's cached_output IS the live loop element, stamped by the loop
+			# handler on every iteration. The default arm's clear would blank it and
+			# the read after it would answer false, so there is nothing to refresh.
 			pass
 
 		_:
@@ -1918,6 +1966,31 @@ func evaluate_option_visibility(option_data: Dictionary, node_id: String) -> boo
 
 	# Evaluate the visibility
 	return evaluate_boolean_from_node(source_id, edge.get("source_handle", ""))
+
+
+## Evaluate a Dialogue node's Image, Audio and Character pins into [param media]: each pin's
+## wired value first, else the value picked in the node (the HTML runtime's dialogue handler,
+## getImageInput / getAudioInput / getCharacterInput on 'image-image-ref', 'audio-audio-ref' and
+## 'character-character-ref'). The speaker resolves as a Character pin does elsewhere: a wired
+## value through the id bridge, which wins outright; the picked characterRefId first, else the
+## picked path. The Character output gives the wired value as it came, else the speaker.
+func evaluate_dialogue_media(dialogue_node: Dictionary, media: StoryFlowNodeRuntimeState) -> void:
+	var node_id: String = dialogue_node.get("id", "")
+	var data: Dictionary = dialogue_node.get("data", {})
+	media.dialogue_image = evaluate_string_input(node_id, StoryFlowHandles.IN_IMAGE_REF, str(data.get("image", "")))
+	media.dialogue_audio = evaluate_string_input(node_id, StoryFlowHandles.IN_AUDIO_REF, str(data.get("audio", "")))
+	var edge := _context.current_script.find_input_edge(node_id, StoryFlowHandles.IN_CHARACTER_REF)
+	var source_node := _evaluation_node(edge.get("source", "")) if not edge.is_empty() else {}
+	if not source_node.is_empty():
+		media.dialogue_character = evaluate_string_from_node(source_node.get("id", ""), edge.get("source_handle", ""))
+		media.dialogue_speaker = StoryFlowCharacter.resolve_character_key(
+			_context.character_id_bridge, _characters, media.dialogue_character, _context)
+	else:
+		media.dialogue_speaker = StoryFlowCharacter.resolve_character_ref(
+			_context.character_id_bridge, _characters,
+			str(data.get("characterRefId", "")), str(data.get("character", "")), _context)
+		media.dialogue_character = media.dialogue_speaker
+	media.has_dialogue_media = true
 
 
 # =============================================================================
@@ -2069,13 +2142,12 @@ func _evaluate_character_variable(data: Dictionary, node_id: String = "", expect
 		_context.resolution_failures += 1
 		return StoryFlowVariant.new()
 
-	var normalized_path := StoryFlowCharacter.normalize_path(character_path)
-	if not _characters.has(normalized_path):
+	var character := _character_at(character_path)
+	if not character:
 		push_warning("StoryFlow: Character not found for GetCharacterVar: %s" % character_path)
 		_context.resolution_failures += 1
 		return StoryFlowVariant.new()
 
-	var character: StoryFlowCharacter = _characters[normalized_path]
 	var variable_name: String = data.get("variableName", "")
 
 	if variable_name.is_empty():
@@ -2114,6 +2186,16 @@ func _evaluate_character_variable(data: Dictionary, node_id: String = "", expect
 	push_warning("StoryFlow: Variable '%s' not found on character '%s'" % [variable_name, character_path])
 	_context.resolution_failures += 1
 	return StoryFlowVariant.new()
+
+
+## The character at [param character_path] among the characters this evaluator reads, through the
+## project's lookup (StoryFlowProject.find_character_in), so a path a character had before it moved
+## in StoryFlow Editor finds it too. Without a project, the path's own key alone.
+func _character_at(character_path: String) -> StoryFlowCharacter:
+	var project = _manager.get_project() if is_instance_valid(_manager) else null
+	if project:
+		return project.find_character_in(character_path, _characters)
+	return _characters.get(StoryFlowCharacter.normalize_path(character_path), null)
 
 
 # =============================================================================

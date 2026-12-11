@@ -1,0 +1,85 @@
+{
+  "id": "dcae6447a998968815c3496ece2c0b53",
+  "startNode": "0",
+  "nodes": {
+    "0": {
+      "type": "start",
+      "id": "0"
+    },
+    "A": {
+      "type": "dialogue",
+      "id": "A",
+      "text": "A.text",
+      "choices": [
+        {
+          "id": "stop",
+          "text": "stop"
+        },
+        {
+          "id": "on",
+          "text": "on"
+        }
+      ]
+    },
+    "setX": {
+      "type": "setBool",
+      "id": "setX",
+      "variable": "var_02129bb8",
+      "value": true,
+      "isGlobal": true
+    },
+    "setY": {
+      "type": "setBool",
+      "id": "setY",
+      "variable": "var_57cec413",
+      "value": true,
+      "isGlobal": true
+    },
+    "B": {
+      "type": "dialogue",
+      "id": "B",
+      "text": "B.text",
+      "choices": []
+    }
+  },
+  "connections": [
+    {
+      "id": "0--A-0",
+      "source": "0",
+      "target": "A",
+      "sourceHandle": "source-0-",
+      "targetHandle": "target-A-0"
+    },
+    {
+      "id": "A-stop-setX-0",
+      "source": "A",
+      "target": "setX",
+      "sourceHandle": "source-A-stop",
+      "targetHandle": "target-setX-0"
+    },
+    {
+      "id": "setX-1-setY-0",
+      "source": "setX",
+      "target": "setY",
+      "sourceHandle": "source-setX-1",
+      "targetHandle": "target-setY-0"
+    },
+    {
+      "id": "A-on-B-0",
+      "source": "A",
+      "target": "B",
+      "sourceHandle": "source-A-on",
+      "targetHandle": "target-B-0"
+    }
+  ],
+  "variables": {},
+  "strings": {
+    "en": {
+      "A.text": "A",
+      "stop": "Stop",
+      "on": "On",
+      "B.text": "B"
+    }
+  },
+  "assets": {}
+}

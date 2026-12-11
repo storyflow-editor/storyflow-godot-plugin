@@ -15,6 +15,8 @@ const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 # =============================================================================
 
 const MAX_EVALUATION_DEPTH := 100
+## Nodes a walk may go through without reaching a line, as in Unity and Unreal. The walk is a loop, so
+## its length costs no stack (StoryFlowComponent._walk).
 const MAX_PROCESSING_DEPTH := 1000
 ## Legacy default API; execution uses the project's max_script_nesting setting.
 const MAX_SCRIPT_DEPTH := 20
@@ -32,6 +34,9 @@ var is_waiting_for_input: bool = false
 var is_executing: bool = false
 var is_paused: bool = false
 var entering_dialogue_via_edge: bool = false
+## Set by a Set node with no output that walks back to the line its exec input comes from, as StoryFlow Editor's
+## runtime walks back: the dialogue log enters that line again while it follows none. The line clears it.
+var returning_to_line_by_set: bool = false
 
 ## Tracks node we came from (for Set* return-to-dialogue)
 var previous_node_id: String = ""
@@ -224,10 +229,11 @@ func clear_cached_outputs() -> void:
 	# loop refreshes must retain them; another execution replaces them and reset() clears them.
 
 
-## Drop ONLY the memoized derived booleans, leaving every other node output standing.
+## Drop ONLY the memoized booleans, leaving every other node output standing.
 ##
-## THE MID-CHAIN INVALIDATION. A .sfd write changes what an option condition should answer, so
-## the booleans computed above an accessor have to be recomputed - but clear_cached_outputs is
+## THE MID-CHAIN INVALIDATION, owed by every write: a variable, character variable or .sfd write
+## changes what the booleans computed above it should answer, so they have to be recomputed (the
+## reference runtime's clearNotBoolCache after each of its writes) - but clear_cached_outputs is
 ## indiscriminate, and mid-chain that is a bug rather than a cost. It nulls every cached_output
 ## there is, and two other things live in that field: an array forEach's current ELEMENT, and
 ## every array op's RESULT PIN. Both used to vanish when a .sfd Set ran anywhere earlier in the
@@ -312,6 +318,7 @@ func reset() -> void:
 	is_executing = false
 	is_paused = false
 	entering_dialogue_via_edge = false
+	returning_to_line_by_set = false
 	previous_node_id = ""
 	previous_node_type = StoryFlowTypes.NodeType.UNKNOWN
 	call_stack.clear()

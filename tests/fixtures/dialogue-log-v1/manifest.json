@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "sourceEditorCommit": "d992f6d79",
+  "authoringSources": ["cases.ts", "scenarios.ts"],
+  "regenerate": "UPDATE_LOG_FIXTURES=1 vitest run src/__tests__/main/export/dialogue-log-fixtures.test.ts src/__tests__/runtime/dialogue-log-conformance.test.ts src/__tests__/runtime/dialogue-log-scenarios.test.ts",
+  "cases": ["parity", "revisit", "blocks", "set-return", "dead-end", "no-wire-reply", "back-trim", "follows"],
+  "scenarios": "scenarios.json"
+}

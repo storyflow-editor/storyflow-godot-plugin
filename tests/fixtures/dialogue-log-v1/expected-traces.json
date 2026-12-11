@@ -1,0 +1,743 @@
+{
+  "parity": [
+    {
+      "op": "assert",
+      "node": "b9568c11723c4fe883682894e51e5c40",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "0dc413f68bdc4bc29f42dbce73719fdd",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "0dc413f68bdc4bc29f42dbce73719fdd",
+          "speaker": "Mara",
+          "text": "You came back. I was starting to think you wouldn't.",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "3b13255852244761b557e85c684c5198",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "0dc413f68bdc4bc29f42dbce73719fdd",
+          "speaker": "Mara",
+          "text": "You came back. I was starting to think you wouldn't.",
+          "blocks": []
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "3b13255852244761b557e85c684c5198",
+          "speaker": "Mara",
+          "text": "So, what now?",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "0e5215878fba44f29565491596c84123"
+    },
+    {
+      "op": "assert",
+      "node": "82444aa3015e4e529f6e88441314c307",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "0dc413f68bdc4bc29f42dbce73719fdd",
+          "speaker": "Mara",
+          "text": "You came back. I was starting to think you wouldn't.",
+          "blocks": []
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "3b13255852244761b557e85c684c5198",
+          "speaker": "Mara",
+          "text": "So, what now?",
+          "blocks": []
+        },
+        {
+          "seq": 4,
+          "kind": "reply",
+          "text": "Tell me what happened."
+        },
+        {
+          "seq": 5,
+          "kind": "line",
+          "nodeId": "82444aa3015e4e529f6e88441314c307",
+          "speaker": "Mara",
+          "text": "Then choose carefully.",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "d2d6be3d94ff4bdda148c46ab2fdcc2f"
+    },
+    {
+      "op": "assert",
+      "node": "a39ca5eb08c94383b689b035e2a3eb7e",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "0dc413f68bdc4bc29f42dbce73719fdd",
+          "speaker": "Mara",
+          "text": "You came back. I was starting to think you wouldn't.",
+          "blocks": []
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "3b13255852244761b557e85c684c5198",
+          "speaker": "Mara",
+          "text": "So, what now?",
+          "blocks": []
+        },
+        {
+          "seq": 4,
+          "kind": "reply",
+          "text": "Tell me what happened."
+        },
+        {
+          "seq": 5,
+          "kind": "line",
+          "nodeId": "82444aa3015e4e529f6e88441314c307",
+          "speaker": "Mara",
+          "text": "Then choose carefully.",
+          "blocks": []
+        },
+        {
+          "seq": 6,
+          "kind": "reply",
+          "text": "Stay here."
+        },
+        {
+          "seq": 7,
+          "kind": "line",
+          "nodeId": "a39ca5eb08c94383b689b035e2a3eb7e",
+          "speaker": "Ren",
+          "text": "Whatever you decide, decide it now.",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "back"
+    },
+    {
+      "op": "assert",
+      "node": "82444aa3015e4e529f6e88441314c307",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "b9568c11723c4fe883682894e51e5c40",
+          "speaker": "",
+          "text": "The rain had not stopped since morning.",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "0dc413f68bdc4bc29f42dbce73719fdd",
+          "speaker": "Mara",
+          "text": "You came back. I was starting to think you wouldn't.",
+          "blocks": []
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "3b13255852244761b557e85c684c5198",
+          "speaker": "Mara",
+          "text": "So, what now?",
+          "blocks": []
+        },
+        {
+          "seq": 4,
+          "kind": "reply",
+          "text": "Tell me what happened."
+        },
+        {
+          "seq": 5,
+          "kind": "line",
+          "nodeId": "82444aa3015e4e529f6e88441314c307",
+          "speaker": "Mara",
+          "text": "Then choose carefully.",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "revisit": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "again"
+    },
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "Again"
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "on"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "Again"
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 4,
+          "kind": "reply",
+          "text": "On"
+        },
+        {
+          "seq": 5,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": [
+            "First block",
+            "Second block"
+          ]
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": [
+            "First block",
+            "Second block"
+          ]
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "",
+          "blocks": [
+            "Only block"
+          ]
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "C",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": [
+            "First block",
+            "Second block"
+          ]
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "",
+          "blocks": [
+            "Only block"
+          ]
+        }
+      ]
+    }
+  ],
+  "set-return": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "set"
+    },
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "Set"
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "dead-end": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "stop"
+    },
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "Stop"
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "on"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "Stop"
+        },
+        {
+          "seq": 3,
+          "kind": "reply",
+          "text": "On"
+        },
+        {
+          "seq": 4,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "no-wire-reply": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "nothing"
+    },
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "choose",
+      "option": "on"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "reply",
+          "text": "On"
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "back-trim": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "C",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        },
+        {
+          "seq": 3,
+          "kind": "line",
+          "nodeId": "C",
+          "speaker": "",
+          "text": "C",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "back"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 2,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "back"
+    },
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        }
+      ]
+    },
+    {
+      "op": "advance"
+    },
+    {
+      "op": "assert",
+      "node": "B",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "A",
+          "blocks": []
+        },
+        {
+          "seq": 4,
+          "kind": "line",
+          "nodeId": "B",
+          "speaker": "",
+          "text": "B",
+          "blocks": []
+        }
+      ]
+    }
+  ],
+  "follows": [
+    {
+      "op": "assert",
+      "node": "A",
+      "log": [
+        {
+          "seq": 1,
+          "kind": "line",
+          "nodeId": "A",
+          "speaker": "",
+          "text": "Gold: 5",
+          "blocks": []
+        }
+      ]
+    }
+  ]
+}

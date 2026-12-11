@@ -48,6 +48,7 @@ func _initialize() -> void:
 		_test_save_inside_called_script(rollback)
 		_test_load_reset_and_restart(rollback)
 		_test_save_and_load_after_loop(rollback)
+	_test_back_to_line_in_loop_body()
 	manager.delete_save(SLOT)
 	print("Loop parity: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -132,21 +133,11 @@ func _test_nested_loops(rollback: bool) -> void:
 		_dispose(component)
 
 
-## This plugin also runs a line inside a loop body, which the editor's runtime refuses. A choice
+## Every runtime plays a line inside a loop body, the StoryFlow Editor's too. A choice
 ## with nothing connected is not a finished iteration: it stays a dead end that keeps the line,
 ## as it is outside a loop.
 func _test_unconnected_option_in_loop_body(rollback: bool) -> void:
-	# main: For Each (1, 2) -> Pick (options Take and Stay), Take -> Add To Array(Log, entry), Completed -> Done.
-	var main := _script(
-		_loop_nodes("loop", "array", "entries") + [
-			_line("Pick", ["take", "stay"]),
-			_node("logArray", "getIntArray", {"variable": "log", "isGlobal": true}), _node("log", "addToIntArray"),
-			_line("Done")],
-		_loop_edges("loop", "array") + [
-			_flow("0", "", "loop"), _flow("loop", "loopBody", "Pick"), _flow("Pick", "take", "log"), _flow("loop", "completed", "Done"),
-			_data("logArray", "integer-array-", "log", "integer-array-2"), _entry_edge("loop", "array", "log", "integer-3")],
-		[_entries("entries", "array", [1, 2])])
-	var component = _start({"main.json": main}, rollback)
+	var component = _start({"main.json": _take_or_stay()}, rollback)
 	var steps := []
 	for option in ["stay", "take", "stay", "take"]:
 		component.select_option(option)
@@ -156,12 +147,43 @@ func _test_unconnected_option_in_loop_body(rollback: bool) -> void:
 	_dispose(component)
 
 
+## Back from the line for the second element returns to the line for the first, and the loop then
+## runs on to Completed once.
+func _test_back_to_line_in_loop_body() -> void:
+	var component = _start({"main.json": _take_or_stay()}, true)
+	var steps := []
+	component.select_option("take")
+	steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
+	var result: Dictionary = component.go_back()
+	steps.append([result.get("ok", false), _at(component), _global("log"), component._context.loop_stack.size()])
+	for option in ["take", "take"]:
+		component.select_option(option)
+		steps.append([_at(component), _global("log"), component._context.loop_stack.size()])
+	_expect("rollback: Back to a line inside a loop body returns to the earlier element", [steps, errors],
+		[[[["main", "Pick"], [1], 1], [true, ["main", "Pick"], [], 1], [["main", "Pick"], [1], 1], [["main", "Done"], [1, 2], 0]], []])
+	_dispose(component)
+
+
+## main: For Each (1, 2) -> Pick (options Take and Stay), Take -> Add To Array(Log, entry), Completed -> Done.
+func _take_or_stay() -> Dictionary:
+	return _script(
+		_loop_nodes("loop", "array", "entries") + [
+			_line("Pick", ["take", "stay"]),
+			_node("logArray", "getIntArray", {"variable": "log", "isGlobal": true}), _node("log", "addToIntArray"),
+			_line("Done")],
+		_loop_edges("loop", "array") + [
+			_flow("0", "", "loop"), _flow("loop", "loopBody", "Pick"), _flow("Pick", "take", "log"), _flow("loop", "completed", "Done"),
+			_data("logArray", "integer-array-", "log", "integer-array-2"), _entry_edge("loop", "array", "log", "integer-3")],
+		[_entries("entries", "array", [1, 2])])
+
+
 ## The same line in a script called from a For Each body: the called script's loop finishes
 ## while the caller's loop is parked, and Next returns into the caller's next entry.
 func _test_line_in_called_script(rollback: bool) -> void:
 	for tail in _tails():
 		if tail.name not in ["Set Int", "Set Background Image", "Play Audio", "Random Branch whose selected output is unconnected",
-				"Switch On Enum with no output for the value", "Run Script whose output is unconnected"]:
+				"Switch On Enum with no output for the value", "Switch On Enum Value with no output for the value",
+				"Run Script whose output is unconnected"]:
 			continue
 		var main := _script(
 			_loop_nodes("outer", "array", "outerEntries") + [
@@ -425,14 +447,16 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	_dispose(component)
 
 	# halting: For Each (1, 2, 3) -> Branch(Stop): false -> Set Bool(Stop = true),
-	# true -> Set Int(Seen = entry) -> a Random Branch without options, where the walk stops.
-	# The second entry leaves the loop mid-way.
+	# true -> Set Int(Seen = entry) -> Run Script of a script that does not exist, where the walk
+	# stops on an error, in the first run and again in the run after Load.
+	# The second entry leaves the loop mid-way. halting has shown no line, so it ends where the
+	# walk stopped and the story is back in main.
 	var halting := _script(
 		_loop_nodes("haltLoop", "array", "haltEntries") + [
 			_node("haltStop", "getBool", {"variable": "stop"}), _node("haltGate", "branch"),
 			_node("haltArm", "setBool", {"variable": "stop", "value": true}),
 			_node("haltSeen", "setInt", {"variable": "seen", "isGlobal": true}),
-			_node("halt", "randomBranch", {"options": []})],
+			_node("halt", "runScript", {"script": "missing.json"})],
 		_loop_edges("haltLoop", "array") + [
 			_flow("0", "", "haltLoop"), _flow("haltLoop", "loopBody", "haltGate"), _flow("haltGate", "false", "haltArm"),
 			_flow("haltGate", "true", "haltSeen"), _flow("haltSeen", "1", "halt"),
@@ -448,7 +472,7 @@ func _test_load_reset_and_restart(rollback: bool) -> void:
 	var reloaded := [_at(component), _global("seen")]
 	component.advance_dialogue()
 	_expect("B4 %s: Load taken after a walk stopped inside the loop body, its next run starts at the first entry" % _mode(rollback),
-		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["chapter", 2], true, [["main", "A"], 0], 2, []])
+		[saved, stopped, loaded, reloaded, _global("seen"), errors], [true, ["main", 2], true, [["main", "A"], 0], 2, ["Script not found: missing", "Script not found: missing"]])
 	_dispose(component)
 
 
@@ -529,8 +553,16 @@ func _tails() -> Array:
 			"variables": [_variable("zero", "integer", 0)]}),
 		_tail("Switch On Enum with no output for the value", "switchOnEnum", {"variable": "mode"},
 			{"variables": [_variable("mode", "enum", "x", {"enumValues": ["x"]})]}),
+		_tail("Switch On Enum Value with no output for the value", "switchOnEnumValue", {"enumValues": ["x"]}, {
+			"nodes": [_node("tailValue", "getEnum", {"variable": "mode"})],
+			"edges": [_data("tailValue", "enum-", "tail", "enum-1")],
+			"variables": [_variable("mode", "enum", "x", {"enumValues": ["x"]})]}),
 		_tail("Block Rollback", "blockRollback"),
 		_tail("Run Script whose output is unconnected", "runScript", {"script": "empty.json"}),
+		# A node set up wrong runs nothing after it, so it ends the body as an unconnected one does.
+		_tail("Run Script with no script", "runScript"),
+		_tail("Run Flow with no flow", "runFlow"),
+		_tail("Random Branch with no options", "randomBranch", {"options": []}),
 		_tail("Run Flow into a flow with nothing after its entry", "runFlow", {"flowId": "side"},
 			{"nodes": [_node("sideEntry", "entryFlow", {"flowId": "side"})], "flows": [{"id": "side", "name": "Side"}]}),
 		_tail("For Each whose Completed is unconnected", "forEachIntLoop", {}, {

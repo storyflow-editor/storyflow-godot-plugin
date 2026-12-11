@@ -1,0 +1,60 @@
+{
+  "id": "dcae6447a998968815c3496ece2c0b53",
+  "startNode": "0",
+  "nodes": {
+    "0": {
+      "type": "start",
+      "id": "0"
+    },
+    "A": {
+      "type": "dialogue",
+      "id": "A",
+      "text": "A.text",
+      "choices": []
+    },
+    "B": {
+      "type": "dialogue",
+      "id": "B",
+      "text": "B.text",
+      "choices": []
+    },
+    "C": {
+      "type": "dialogue",
+      "id": "C",
+      "text": "C.text",
+      "choices": []
+    }
+  },
+  "connections": [
+    {
+      "id": "0--A-0",
+      "source": "0",
+      "target": "A",
+      "sourceHandle": "source-0-",
+      "targetHandle": "target-A-0"
+    },
+    {
+      "id": "A--B-0",
+      "source": "A",
+      "target": "B",
+      "sourceHandle": "source-A-",
+      "targetHandle": "target-B-0"
+    },
+    {
+      "id": "B--C-0",
+      "source": "B",
+      "target": "C",
+      "sourceHandle": "source-B-",
+      "targetHandle": "target-C-0"
+    }
+  ],
+  "variables": {},
+  "strings": {
+    "en": {
+      "A.text": "A",
+      "B.text": "B",
+      "C.text": "C"
+    }
+  },
+  "assets": {}
+}

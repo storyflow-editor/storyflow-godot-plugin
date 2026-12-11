@@ -1135,6 +1135,7 @@ func _run_localization_api() -> void:
 	_import_package("locapi", "verbatim", {}, true)
 	var api_project = _manager.get_project()
 	var component := _make_component()
+	_connect_start(api_project.get_storyflow_script("script"))
 	component.start_dialogue_with_script("script")
 
 	# The case replay above left the player in a target language and this fresh import CARRIED it:
@@ -1152,12 +1153,10 @@ func _run_localization_api() -> void:
 		str(languages[1].get("code")) == "fr" and str(languages[1].get("name")) == "French"
 			and str(languages[2].get("code")) == "es" and str(languages[2].get("name")) == "Spanish")
 
-	# Node 1 is RENDERED through the real dialogue builder rather than reached by advancing the
-	# graph: the vendored script.json's edges carry no handles (it is a binding fixture whose nodes
-	# the §5 cases READ rather than run), so the executor parks at its start node. Everything that
-	# matters here still travels verbatim from the vendored data - node 1's title/text ids, its
-	# speaker ref, and the imported script's own strings table, which is the source tier every
-	# untranslated expectation below falls through to.
+	# Node 1 is RENDERED through the real dialogue builder after each switch rather than waiting for
+	# a refresh. Everything that matters here still travels verbatim from the vendored data - node 1's
+	# title/text ids, its speaker ref, and the imported script's own strings table, which is the
+	# source tier every untranslated expectation below falls through to.
 	var state = component._build_dialogue_state(api_project.get_storyflow_script("script").get_node("1"))
 	_check("api: the dialogue rendered", state != null)
 	_check("api: the source line's title (got '%s')" % state.title, state.title == "Greeting")
@@ -1241,6 +1240,16 @@ func _run_localization_api() -> void:
 	_run_localization_in_place_pin()
 
 
+## The vendored script.json's edges carry no handles (it is a binding fixture whose nodes the §5 cases
+## READ rather than run), and a dialogue whose Start leads nowhere ends as it starts. This gives the
+## Start edge its handle, in memory, so a dialogue started on the script runs and waits on line 1.
+func _connect_start(script) -> void:
+	for connection in script.connections:
+		if connection.get("source", "") == "0":
+			connection["source_handle"] = "source-0-"
+	script.build_indices()
+
+
 ## THE IN-PLACE MUTATION DOCTRINE on the localization state, pinned exactly the way the character
 ## id bridge's is (tests/test_character_index.gd): the manager's StoryFlowLocalization is assigned
 ## ONCE and MUTATED IN PLACE forever, never rebound.
@@ -1255,6 +1264,7 @@ func _run_localization_in_place_pin() -> void:
 	_import_package("locpin", "verbatim", {}, true)
 	var loc_view = _manager.get_localization()
 	var component := _make_component()
+	_connect_start(_manager.get_project().get_storyflow_script("script"))
 	component.start_dialogue_with_script("script")
 
 	# THE HANDOVER: what the running dialogue holds is the manager's own object, not a copy.

@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless tests for the intToEnum / stringToEnum conversion nodes.
 ##
-## Covers two bugs:
+## Covers three bugs:
 ##   1. The importer's _parse_node_data() whitelist dropped "enumValues",
 ##      so node-level enum value lists never survived import.
 ##   2. Enum inputs are pulled through evaluate_string_from_node(), which had
@@ -10,6 +10,8 @@ extends SceneTree
 ##      Editor exports also carry no data on conversion nodes at all - the
 ##      enum values must be resolved from the downstream node, matching the
 ##      HTML runtime.
+##   3. An unwired input gave the first value, or mapped a value carried on
+##      the node. The HTML runtime reads only the wire: unwired is "".
 ##
 ## Run from the repository root (import first to build the class cache):
 ##   godot --headless --import
@@ -79,29 +81,49 @@ func _run_runtime_tests() -> void:
 
 	# enumValues stored on the conversion node itself (hand-authored JSON).
 	_run_case("intToEnum, own enumValues, index 2",
-		_build_script_json({"type": "intToEnum", "data": {"value": 2, "enumValues": ENUM_VALUES}}, bare_var),
+		_build_script_json({"type": "intToEnum", "data": {"enumValues": ENUM_VALUES}}, bare_var, {"type": "integer", "value": 2}),
 		"cherry")
 
 	# Editor exports write conversion nodes with no data - the values come
 	# from the variable of the downstream setEnum node (HTML runtime parity).
 	_run_case("intToEnum, downstream variable enumValues, index 1",
-		_build_script_json({"type": "intToEnum", "data": {"value": 1}}, var_with_values),
+		_build_script_json({"type": "intToEnum"}, var_with_values, {"type": "integer", "value": 1}),
 		"banana")
 
-	# Out-of-range index clamps to the last value.
+	# Out-of-range indexes clamp into the list.
 	_run_case("intToEnum, index clamped",
-		_build_script_json({"type": "intToEnum", "data": {"value": 99, "enumValues": ENUM_VALUES}}, bare_var),
+		_build_script_json({"type": "intToEnum", "data": {"enumValues": ENUM_VALUES}}, bare_var, {"type": "integer", "value": 99}),
 		"cherry")
+	_run_case("intToEnum, negative index clamped",
+		_build_script_json({"type": "intToEnum", "data": {"enumValues": ENUM_VALUES}}, bare_var, {"type": "integer", "value": -5}),
+		"apple")
 
 	# stringToEnum passes a matching value through.
 	_run_case("stringToEnum, matching value",
-		_build_script_json({"type": "stringToEnum", "data": {"value": "banana", "enumValues": ENUM_VALUES}}, bare_var),
+		_build_script_json({"type": "stringToEnum", "data": {"enumValues": ENUM_VALUES}}, bare_var, {"type": "string", "value": "banana"}),
 		"banana")
 
 	# stringToEnum falls back to the first value when nothing matches.
 	_run_case("stringToEnum, no match falls back to first",
-		_build_script_json({"type": "stringToEnum", "data": {"value": "durian", "enumValues": ENUM_VALUES}}, bare_var),
+		_build_script_json({"type": "stringToEnum", "data": {"enumValues": ENUM_VALUES}}, bare_var, {"type": "string", "value": "durian"}),
 		"apple")
+
+	# Unwired, both give "" - as exported with no data, and with a value carried
+	# on the node that the HTML runtime never reads.
+	_run_case("intToEnum, unwired",
+		_build_script_json({"type": "intToEnum"}, var_with_values), "")
+	_run_case("intToEnum, unwired with a value on the node",
+		_build_script_json({"type": "intToEnum", "data": {"value": 2, "enumValues": ENUM_VALUES}}, var_with_values), "")
+	_run_case("stringToEnum, unwired",
+		_build_script_json({"type": "stringToEnum"}, var_with_values), "")
+	_run_case("stringToEnum, unwired with a value on the node",
+		_build_script_json({"type": "stringToEnum", "data": {"value": "banana", "enumValues": ENUM_VALUES}}, var_with_values), "")
+
+	# Wired, with no list to map into, both give "".
+	_run_case("intToEnum, wired with no list",
+		_build_script_json({"type": "intToEnum"}, bare_var, {"type": "integer", "value": 1}), "")
+	_run_case("stringToEnum, wired with no list",
+		_build_script_json({"type": "stringToEnum"}, bare_var, {"type": "string", "value": "banana"}), "")
 
 
 ## Import the script JSON, run the graph start -> setEnum -> end, and assert
@@ -148,9 +170,12 @@ func _run_case(case_name: String, script_json: Dictionary, expected: String) -> 
 # =============================================================================
 
 ## Minimal script graph: start(0) -> setEnum(1) -> end(3), with the conversion
-## node (2) wired into the setEnum's enum input.
-func _build_script_json(conversion_node: Dictionary, variable: Dictionary) -> Dictionary:
-	return {
+## node (2) wired into the setEnum's enum input. With an [param input]
+## ({ "type": "integer" | "string", "value" }), a Get of variable var2 holding
+## that value (4) is wired into the conversion node's input; without one the
+## input stays unwired.
+func _build_script_json(conversion_node: Dictionary, variable: Dictionary, input: Dictionary = {}) -> Dictionary:
+	var script_json := {
 		"nodes": {
 			"0": {"type": "start"},
 			"1": {"type": "setEnum", "data": {"variable": "var1", "isGlobal": false}},
@@ -164,6 +189,13 @@ func _build_script_json(conversion_node: Dictionary, variable: Dictionary) -> Di
 		],
 		"variables": {"var1": variable},
 	}
+	if not input.is_empty():
+		var type: String = input["type"]
+		script_json["nodes"]["4"] = {"type": "getInt" if type == "integer" else "getString", "data": {"variable": "var2", "isGlobal": false}}
+		script_json["connections"].append({"id": "c4", "source": "4", "target": "2",
+			"sourceHandle": "source-4-%s-" % type, "targetHandle": "target-2-%s-" % type})
+		script_json["variables"]["var2"] = {"id": "var2", "name": "input", "type": type, "value": input["value"]}
+	return script_json
 
 
 ## Serialize and reparse so fixtures arrive exactly as real JSON files do

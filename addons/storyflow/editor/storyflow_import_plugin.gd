@@ -54,6 +54,18 @@ func _import(source_file: String, save_path: String, options: Dictionary,
 	var build_dir := source_file.get_base_dir()
 	var output_dir: String = options.get("output_directory", "res://storyflow")
 
+	# Godot's EditorImportPlugin requires saving a Resource at save_path.
+	# The real project data lives in memory (loaded via StoryFlowImporter at runtime).
+	# Save a lightweight marker resource so Godot's import pipeline is satisfied.
+	var marker := Resource.new()
+	var save_file := save_path + "." + _get_save_extension()
+
+	# A StoryFlow Editor project kept inside the Godot project brings its own
+	# project file. It is synced from its build folder, so there is nothing to
+	# import here and no error to report.
+	if StoryFlowImporter.is_editor_project_file(source_file):
+		return ResourceSaver.save(marker, save_file)
+
 	var importer := StoryFlowImporter.new()
 	var project := importer.import_project(build_dir, output_dir)
 
@@ -61,13 +73,8 @@ func _import(source_file: String, save_path: String, options: Dictionary,
 		push_error("[StoryFlow] Import failed for %s" % source_file)
 		return ERR_PARSE_ERROR
 
-	# Godot's EditorImportPlugin requires saving a Resource at save_path.
-	# The real project data lives in memory (loaded via StoryFlowImporter at runtime).
-	# Save a lightweight marker resource so Godot's import pipeline is satisfied.
-	var marker := Resource.new()
 	marker.set_meta("storyflow_project_title", project.title)
 	marker.set_meta("storyflow_build_dir", build_dir)
-	var save_file := save_path + "." + _get_save_extension()
 	var err := ResourceSaver.save(marker, save_file)
 	if err != OK:
 		push_error("[StoryFlow] Failed to save import marker: %s" % error_string(err))

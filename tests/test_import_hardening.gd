@@ -17,6 +17,7 @@ extends SceneTree
 
 const ImporterScript := preload("res://addons/storyflow/editor/storyflow_importer.gd")
 const WsSyncScript := preload("res://addons/storyflow/editor/storyflow_websocket_sync.gd")
+const ReconcileScript := preload("res://addons/storyflow/editor/storyflow_reconcile.gd")
 
 const META_NAME := "storyflow_import_meta.json"
 
@@ -27,6 +28,10 @@ var _temp_root: String = ""
 
 func _initialize() -> void:
 	await process_frame
+	# Live Sync cleans up after its import. Nothing here may reach the system's trash. The real one
+	# is put back before quitting: a stand-in bound to this test must not outlive it.
+	var real_trash: Callable = ReconcileScript.trash
+	ReconcileScript.trash = func(_path: String) -> Error: return FAILED
 	_temp_root = OS.get_user_data_dir().path_join("sf_import_hardening_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(_temp_root)
 
@@ -54,6 +59,7 @@ func _initialize() -> void:
 	# Runaway-recursion guard last: without it this scenario never returns.
 	_test_nested_output_is_refused()
 
+	ReconcileScript.trash = real_trash
 	_rm_rf(_temp_root)
 
 	if _failures == 0:

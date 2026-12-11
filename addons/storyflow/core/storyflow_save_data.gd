@@ -8,8 +8,8 @@ const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_d
 const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Reads and writes the UNIFIED StoryFlow state format shared by the Unreal, Unity and Godot
-## plugins, and still reads the LEGACY Godot-only format every save written before v1.3.0 is in.
+## Reads and writes the UNIFIED save-state format the Unreal, Unity and Godot plugins share, and
+## still reads the LEGACY Godot-only format every save written before v1.3.0 is in.
 ##
 ## SHAPE AUTHORITY: storyflow-unity's Runtime/Utilities/StoryFlowStateSerializer.cs and the
 ## cross-engine golden tests/fixtures/unified-state-v1.json, which tests/test_save_unified.gd
@@ -38,6 +38,10 @@ const SAVE_DIR := "user://storyflow_saves/"
 const DIALECT_UNIFIED := "unified"
 const DIALECT_LEGACY := "legacy"
 
+## What a load logs for each character it puts at the key it has now: the key it was saved under, then
+## that key.
+const MOVED_CHARACTER_LOADED := "[StoryFlow] Loading the save put character '%s' at '%s', where it moved in StoryFlow Editor."
+
 
 ## Write the unified v1 document.
 ##
@@ -61,7 +65,7 @@ static func save_to_slot(slot_name: String, global_variables: Dictionary,
 		"dataAssets": _serialize_data_assets(data_asset_seed, data_asset_overlay),
 	}
 
-	var json_string := JSON.stringify(data, "\t")
+	var json_string := _json_text(data, 0)
 	var path := SAVE_DIR + slot_name + ".json"
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
@@ -100,6 +104,7 @@ static func load_from_slot(slot_name: String, data_asset_seed: Dictionary = {}) 
 	if not parsed is Dictionary:
 		push_error("[StoryFlow] Failed to parse save file '%s'" % slot_name)
 		return {}
+	_read_numbers_exactly(parsed, json_string)
 
 	if _sniff_dialect(parsed) == DIALECT_LEGACY:
 		return {
@@ -107,7 +112,7 @@ static func load_from_slot(slot_name: String, data_asset_seed: Dictionary = {}) 
 			"global_variables": _deserialize_variables(_as_dict(parsed.get("global_variables"))),
 			# The legacy arm hands back `path -> vars`; wrap it so the manager's restore code
 			# has one shape to handle. A legacy character record carries no name or image —
-			# their absence is what the manager reads as "keep the current ones".
+			# their absence is what the manager reads as "keep the project's ones".
 			"runtime_characters": _wrap_legacy_characters(_deserialize_characters(_as_dict(parsed.get("runtime_characters")))),
 			"used_once_only_options": _deserialize_once_only(_as_array(parsed.get("used_once_only_options"))),
 			# A legacy save predates .sfd entirely. Replace-on-load with an empty table is the
@@ -152,6 +157,37 @@ static func _sniff_dialect(parsed: Dictionary) -> String:
 	if parsed.has("global_variables"):
 		return DIALECT_LEGACY
 	return DIALECT_UNIFIED
+
+
+## [param saved], a load's characters by the key each was saved under, with each one saved under a key
+## it had before it moved or was renamed in StoryFlow Editor at the key it has now: [param aliases]
+## leads that old key to a key of [param characters], the characters loaded. A saved key a character
+## has stays, so a real character always wins. So does an old key whose new key the save holds as
+## well, whose own entry loads there. When more than one saved key leads to the same character, each
+## stays at its own key, so what loads never depends on the save's order. A key that stays where no
+## character is loads nothing, as before. Each move is logged; the save is not rewritten, as its next
+## write is under the new key anyway.
+static func characters_at_keys_now(saved: Dictionary, characters: Dictionary, aliases: Dictionary) -> Dictionary:
+	var moved := {}
+	var arrivals := {}
+	for key in saved:
+		var to = aliases.get(key)
+		if characters.has(key) or not (to is String) or not characters.has(to) or saved.has(to):
+			continue
+		moved[key] = to
+		arrivals[to] = arrivals.get(to, 0) + 1
+	if moved.is_empty():
+		return saved
+
+	var placed := {}
+	for key in saved:
+		var to = moved.get(key)
+		if to != null and arrivals[to] == 1:
+			print(MOVED_CHARACTER_LOADED % [key, to])
+			placed[to] = saved[key]
+		else:
+			placed[key] = saved[key]
+	return placed
 
 
 static func does_save_exist(slot_name: String) -> bool:
@@ -476,8 +512,8 @@ static func _bare_value_to_json(value: StoryFlowVariant, declaration: Dictionary
 ##
 ## A record whose type NAME this engine does not know is SKIPPED rather than failing the whole
 ## document — that includes the "None" the other engines can emit. The manager applies only the
-## VALUES from what comes back, so a skipped record leaves its variable at the state it already
-## had, which is the same outcome as an absent record.
+## VALUES from what comes back, so a skipped record leaves its variable at the project's value,
+## which is the same outcome as an absent record.
 static func _unified_variables_from_json(data) -> Dictionary:
 	var result := {}
 	if not data is Dictionary:
@@ -575,7 +611,7 @@ static func _map_entries_from_json(token, key_type: StoryFlowTypes.VariableType,
 ## Character records back into `path -> { "name", "image", "variables" }`.
 ##
 ## name and image are RUNTIME VALUES and are carried only when the document actually has them;
-## their absence is what the manager reads as "keep the current ones", which is how a legacy
+## their absence is what the manager reads as "keep the project's ones", which is how a legacy
 ## save (which never had them) restores correctly through the same code path.
 static func _unified_characters_from_json(data) -> Dictionary:
 	var result := {}
@@ -702,6 +738,51 @@ static func _saved_scalar_matches(raw, declared: int, options: Array) -> bool:
 	return false
 
 
+## Whether a saved global or character variable record (either dialect, as the readers below hand
+## it back) can stand in for the project's [param declaration]: the same type, array flag and map
+## key and value types (what the HTML runtime's mergeSavedVariables compares), and every enum value
+## one of the declaration's options, the rule [method _saved_scalar_matches] applies to the overlay.
+## A declaration that lists no options takes any value. The manager keeps the project's value
+## wherever this says no, which is how a save outlives a variable whose type changed since.
+static func saved_value_fits(saved: Dictionary, declaration: Dictionary) -> bool:
+	var value = saved.get("value", null)
+	if not value is StoryFlowVariant:
+		return false
+	var declared: int = declaration.get("type", StoryFlowTypes.VariableType.NONE)
+	if int(saved.get("type", StoryFlowTypes.VariableType.NONE)) != declared:
+		return false
+	var declared_array := _record_is_array(declaration)
+	if _record_is_array(saved) != declared_array:
+		return false
+	if declared == StoryFlowTypes.VariableType.MAP:
+		var key_type: int = declaration.get("key_type", StoryFlowTypes.VariableType.STRING)
+		var value_type: int = declaration.get("value_type", StoryFlowTypes.VariableType.STRING)
+		if int(saved.get("key_type", StoryFlowTypes.VariableType.STRING)) != key_type \
+				or int(saved.get("value_type", StoryFlowTypes.VariableType.STRING)) != value_type:
+			return false
+		var entries: Dictionary = value.get_map()
+		for key in entries:
+			if key_type == StoryFlowTypes.VariableType.ENUM and not _is_enum_option(str(key), declaration.get("key_enum_values", [])):
+				return false
+			var entry = entries[key]
+			if value_type == StoryFlowTypes.VariableType.ENUM \
+					and not (entry is StoryFlowVariant and _is_enum_option(entry.get_string(), declaration.get("value_enum_values", []))):
+				return false
+		return true
+	if declared != StoryFlowTypes.VariableType.ENUM:
+		return true
+	if declared_array:
+		for element in value.get_array():
+			if not (element is StoryFlowVariant and _is_enum_option(element.get_string(), declaration.get("enum_values", []))):
+				return false
+		return true
+	return _is_enum_option(value.get_string(), declaration.get("enum_values", []))
+
+
+static func _is_enum_option(value: String, options) -> bool:
+	return not options is Array or options.is_empty() or options.has(value)
+
+
 
 # =============================================================================
 # Deserialization: the LEGACY arm — FROZEN
@@ -714,7 +795,7 @@ static func _saved_scalar_matches(raw, declared: int, options: Array) -> bool:
 # =============================================================================
 
 ## The legacy character table (`path -> vars`) in the shared restore shape. No name or image:
-## the legacy writer never persisted either, and their absence means "keep the current ones".
+## the legacy writer never persisted either, and their absence means "keep the project's ones".
 static func _wrap_legacy_characters(by_path: Dictionary) -> Dictionary:
 	var result := {}
 	for path in by_path:
@@ -809,3 +890,312 @@ static func _deserialize_once_only(data: Array) -> Dictionary:
 	for key in data:
 		result[str(key)] = true
 	return result
+
+
+# =============================================================================
+# Exact floats
+#
+# A float must come back from a save as the very same double, and Godot's JSON loses it at both
+# ends. JSON.stringify keeps 15 significant digits. JSON.parse_string reads numbers with Godot's
+# own strtod (String.to_float), which does not round correctly: it misreads about a third of the
+# 17-digit texts of random doubles, most by one unit in the last place, keeps only the first 18
+# digits (leading zeros included, so 0.000000000000000000001 reads as 0) and reads every
+# denormal as zero.
+#
+# So the writer spells each float with digits that identify it, and the reader decides each
+# number from its own text with exact integer arithmetic, as a correctly rounding reader such as
+# JavaScript's does. Saves from such readers' engines, and from earlier builds of this plugin,
+# read as the doubles their texts denote.
+# =============================================================================
+
+## One JSON value as text, laid out exactly as JSON.stringify(value, "\t") lays it out (keys
+## sorted), except that a float is spelled by [method _float_text].
+static func _json_text(value, depth: int) -> String:
+	if value is float:
+		return _float_text(value)
+	var inner := "\t".repeat(depth + 1)
+	if value is Dictionary:
+		var keys: Array = value.keys()
+		keys.sort()
+		var members := PackedStringArray()
+		for key in keys:
+			members.append(inner + JSON.stringify(str(key)) + ": " + _json_text(value[key], depth + 1))
+		return "{\n" + ",\n".join(members) + "\n" + "\t".repeat(depth) + "}"
+	if value is Array:
+		if value.is_empty():
+			return "[]"
+		var items := PackedStringArray()
+		for item in value:
+			items.append(inner + _json_text(item, depth + 1))
+		return "[\n" + ",\n".join(items) + "\n" + "\t".repeat(depth) + "]"
+	return JSON.stringify(value)
+
+
+## A float as a JSON number that reads back as exactly this double. Godot's own spelling stays
+## whenever it already does, so a save of short values is byte for byte what it was. Any other
+## float gets 17 significant digits, which identify every double. Infinity and NaN keep Godot's
+## spelling, which is not a JSON number either way.
+static func _float_text(value: float) -> String:
+	var text := JSON.stringify(value)
+	if value == 0.0:
+		# Zero is settled first, as the logarithm below has no answer for it. Negative zero is
+		# written "-0.0" rather than Godot's "-0", which Json.NET reads as the integer 0
+		return "-0.0" if _bits(value) < 0 else text
+	if not is_finite(value) or _bits(_exact_float(text)) == _bits(value):
+		return text
+	var magnitude := absf(value)
+	var parts := _double_parts(_bits(magnitude))
+	var binary := _big(parts[0])
+	var tens := floori(log(magnitude) / log(10.0)) - 16
+	var digits := _nearest_count(binary, parts[1], tens, magnitude)
+	# The logarithm can land one off next to a power of ten
+	if digits < 10000000000000000:
+		tens -= 1
+		digits = _nearest_count(binary, parts[1], tens, magnitude)
+	elif digits >= 100000000000000000:
+		tens += 1
+		digits = _nearest_count(binary, parts[1], tens, magnitude)
+	return ("-" if value < 0.0 else "") + _decimal_text(str(digits), tens)
+
+
+## The whole number nearest magnitude / 10^tens, ties to even, where magnitude is exactly
+## binary * 2^twos. Float arithmetic starts it a few units off; exact comparisons with the
+## halfway points either side walk it the rest of the way.
+static func _nearest_count(binary: Array, twos: int, tens: int, magnitude: float) -> int:
+	var count := roundi(_scale_by_ten(magnitude, -tens))
+	# 2 * magnitude against (2 * count + 1) * 10^tens and (2 * count - 1) * 10^tens
+	var above := _compare_exact(_big(2 * count + 1), tens, binary, twos + 1)
+	while above < 0 or (above == 0 and count % 2 == 1):
+		count += 1
+		above = _compare_exact(_big(2 * count + 1), tens, binary, twos + 1)
+	var below := _compare_exact(_big(2 * count - 1), tens, binary, twos + 1)
+	while below > 0 or (below == 0 and count % 2 == 1):
+		count -= 1
+		below = _compare_exact(_big(2 * count - 1), tens, binary, twos + 1)
+	return count
+
+
+## digits * 10^tens as a JSON number, written the way JavaScript writes numbers: plain from
+## 0.000001 up to 1e21, with an exponent outside that.
+static func _decimal_text(digits: String, tens: int) -> String:
+	var significant := digits.rstrip("0")
+	tens += digits.length() - significant.length()
+	var leading := tens + significant.length() - 1
+	if leading < -6 or leading > 20:
+		var rest := significant.substr(1)
+		return significant[0] + ("." + rest if not rest.is_empty() else "") + "e" + str(leading)
+	if tens >= 0:
+		return significant + "0".repeat(tens)
+	if leading >= 0:
+		return significant.left(leading + 1) + "." + significant.substr(leading + 1)
+	return "0." + "0".repeat(-leading - 1) + significant
+
+
+## Strings and numbers as they appear in JSON text. A string is matched whole, so a digit inside
+## one is never taken for a number.
+const _JSON_TOKEN := "\"(?:[^\"\\\\]|\\\\[\\s\\S])*\"|-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+
+
+## Replace every number JSON.parse_string read from [param text] (all of them floats) with the
+## double nearest its own text. Numbers pair with their texts by position, and the pairing is
+## proven before any number is replaced: each text must give, through String.to_float (the
+## function the parser read it with), exactly the number in its place. A document where they do
+## not pair, such as a hand-edited one that repeats a key, keeps Godot's own reading.
+static func _read_numbers_exactly(parsed, text: String) -> void:
+	var texts := PackedStringArray()
+	for found in RegEx.create_from_string(_JSON_TOKEN).search_all(text):
+		var token: String = found.get_string()
+		if not token.begins_with("\""):
+			texts.append(token)
+	var places := []
+	_collect_number_places(parsed, places)
+	if places.size() != texts.size():
+		return
+	for i in places.size():
+		if texts[i].to_float() != places[i][0][places[i][1]]:
+			return
+	for i in places.size():
+		places[i][0][places[i][1]] = _exact_float(texts[i])
+
+
+## Every number in a parsed document as [container, key or index], in document order.
+static func _collect_number_places(container, places: Array) -> void:
+	var keys: Array = container.keys() if container is Dictionary else range(container.size())
+	for key in keys:
+		var value = container[key]
+		if value is float:
+			places.append([container, key])
+		elif value is Dictionary or value is Array:
+			_collect_number_places(value, places)
+
+
+## The double nearest a JSON number's text, ties to even, at any length: what JavaScript's
+## Number() gives for it.
+static func _exact_float(text: String) -> float:
+	var negative := text.begins_with("-")
+	var body := text.trim_prefix("-")
+	var tens := 0
+	var e := body.findn("e")
+	if e >= 0:
+		tens = body.substr(e + 1).to_int()
+		body = body.left(e)
+	var point := body.find(".")
+	if point >= 0:
+		tens -= body.length() - point - 1
+		body = body.erase(point)
+	var digits := body.lstrip("0")
+	var significant := digits.rstrip("0")
+	tens += digits.length() - significant.length()
+	var magnitude := _nearest_double(significant, tens)
+	return -magnitude if negative else magnitude
+
+
+## The double nearest digits * 10^tens, ties to even; digits carry no leading or trailing zeros.
+static func _nearest_double(digits: String, tens: int) -> float:
+	if digits.is_empty():
+		return 0.0
+	var leading := tens + digits.length() - 1
+	if leading > 308:
+		return INF
+	if leading < -324:
+		return 0.0
+	# Both factors are exact doubles here, so the one rounding IEEE arithmetic does is correct
+	if digits.length() <= 15 and absi(tens) <= 22:
+		return _scale_by_ten(float(digits.to_int()), tens)
+	# Otherwise start from a float estimate a few doubles off and walk to the double whose
+	# halfway points with its neighbours bracket the decimal, comparing exactly
+	var decimal := _big_from_digits(digits)
+	var lead := mini(digits.length(), 17)
+	var estimate := _scale_by_ten(float(digits.left(lead).to_int()), tens + digits.length() - lead)
+	var bits := _bits(estimate) if estimate < INF else 0x7FEFFFFFFFFFFFFF
+	var parts := _double_parts(bits)
+	var above := _compare_exact(decimal, tens, _big(2 * parts[0] + 1), parts[1] - 1)
+	while above > 0 or (above == 0 and parts[0] % 2 == 1):
+		bits += 1
+		if bits == 0x7FF0000000000000:
+			return INF
+		parts = _double_parts(bits)
+		above = _compare_exact(decimal, tens, _big(2 * parts[0] + 1), parts[1] - 1)
+	while bits > 0:
+		# At the bottom of a binade the next double down is half as far away
+		var below := _compare_exact(decimal, tens, _big(4 * parts[0] - 1), parts[1] - 2) \
+			if parts[0] == 1 << 52 and parts[1] > -1074 \
+			else _compare_exact(decimal, tens, _big(2 * parts[0] - 1), parts[1] - 1)
+		if below > 0 or (below == 0 and parts[0] % 2 == 0):
+			break
+		bits -= 1
+		parts = _double_parts(bits)
+	return _from_bits(bits)
+
+
+## f * 10^k: one rounding while 10^k is an exact double (|k| <= 22), a few beyond.
+static func _scale_by_ten(f: float, k: int) -> float:
+	if absi(k) <= 22:
+		var power := 1.0
+		for i in absi(k):
+			power *= 10.0
+		return f * power if k >= 0 else f / power
+	# Split so neither factor leaves the double range on the way
+	var half := k >> 1
+	return f * pow(10.0, half) * pow(10.0, k - half)
+
+
+## A non-negative double's bit pattern as [mantissa, exponent], the double being exactly
+## mantissa * 2^exponent.
+static func _double_parts(bits: int) -> PackedInt64Array:
+	var field := bits >> 52
+	if field == 0:
+		return PackedInt64Array([bits, -1074])
+	return PackedInt64Array([(bits & 0xFFFFFFFFFFFFF) | (1 << 52), field - 1075])
+
+
+static func _bits(value: float) -> int:
+	var bytes := PackedByteArray()
+	bytes.resize(8)
+	bytes.encode_double(0, value)
+	return bytes.decode_s64(0)
+
+
+static func _from_bits(bits: int) -> float:
+	var bytes := PackedByteArray()
+	bytes.resize(8)
+	bytes.encode_s64(0, bits)
+	return bytes.decode_double(0)
+
+
+# --- Whole numbers of any size, for the exact comparisons --------------------
+#
+# Little-endian arrays of 32-bit limbs, with no zero limb on top. Every factor stays at or under
+# 2^31, so limb * factor + carry never leaves a 64-bit int.
+
+## The sign of decimal * 10^tens - binary * 2^twos, exactly. 10^tens splits into 5^tens * 2^tens,
+## so the powers of two cancel and only a power of five is ever built.
+static func _compare_exact(decimal: Array, tens: int, binary: Array, twos: int) -> int:
+	var left := decimal.duplicate()
+	var right := binary.duplicate()
+	var left_twos := 0
+	if tens >= 0:
+		_big_multiply_power_of_five(left, tens)
+		left_twos = tens
+	else:
+		_big_multiply_power_of_five(right, -tens)
+		twos -= tens
+	var common := mini(left_twos, twos)
+	_big_shift(left, left_twos - common)
+	_big_shift(right, twos - common)
+	return _big_compare(left, right)
+
+
+static func _big(n: int) -> Array:
+	var limbs := []
+	while n > 0:
+		limbs.append(n & 0xFFFFFFFF)
+		n >>= 32
+	return limbs
+
+
+static func _big_from_digits(digits: String) -> Array:
+	var limbs := []
+	for start in range(0, digits.length(), 9):
+		var chunk := digits.substr(start, 9)
+		_big_multiply_add(limbs, 10 ** chunk.length(), chunk.to_int())
+	return limbs
+
+
+## limbs * factor + addend, in place.
+static func _big_multiply_add(limbs: Array, factor: int, addend: int = 0) -> void:
+	var carry := addend
+	for i in limbs.size():
+		var product: int = limbs[i] * factor + carry
+		limbs[i] = product & 0xFFFFFFFF
+		carry = product >> 32
+	while carry > 0:
+		limbs.append(carry & 0xFFFFFFFF)
+		carry >>= 32
+
+
+static func _big_multiply_power_of_five(limbs: Array, power: int) -> void:
+	while power > 0:
+		var step := mini(power, 13)
+		_big_multiply_add(limbs, 5 ** step)
+		power -= step
+
+
+## limbs * 2^bits, in place.
+static func _big_shift(limbs: Array, bits: int) -> void:
+	if bits & 31:
+		_big_multiply_add(limbs, 1 << (bits & 31))
+	if bits >= 32 and not limbs.is_empty():
+		var zeros := []
+		zeros.resize(bits >> 5)
+		zeros.fill(0)
+		limbs.assign(zeros + limbs)
+
+
+static func _big_compare(a: Array, b: Array) -> int:
+	if a.size() != b.size():
+		return -1 if a.size() < b.size() else 1
+	for i in range(a.size() - 1, -1, -1):
+		if a[i] != b[i]:
+			return -1 if a[i] < b[i] else 1
+	return 0

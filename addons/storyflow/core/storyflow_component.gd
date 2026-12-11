@@ -9,6 +9,7 @@ const StoryFlowCharacter = preload("res://addons/storyflow/core/storyflow_charac
 const StoryFlowCharacterData = preload("res://addons/storyflow/core/storyflow_character_data.gd")
 const StoryFlowDataAssetAccess = preload("res://addons/storyflow/core/storyflow_data_asset_access.gd")
 const StoryFlowDataAssetStore = preload("res://addons/storyflow/core/storyflow_data_asset_store.gd")
+const StoryFlowDialogueLog = preload("res://addons/storyflow/core/storyflow_dialogue_log.gd")
 const StoryFlowDialogueOption = preload("res://addons/storyflow/core/storyflow_dialogue_option.gd")
 const StoryFlowDialogueState = preload("res://addons/storyflow/core/storyflow_dialogue_state.gd")
 const StoryFlowEvaluator = preload("res://addons/storyflow/core/storyflow_evaluator.gd")
@@ -25,9 +26,9 @@ const StoryFlowTypes = preload("res://addons/storyflow/core/storyflow_types.gd")
 const StoryFlowVariableChangeInfo = preload("res://addons/storyflow/core/storyflow_variable_change_info.gd")
 const StoryFlowVariant = preload("res://addons/storyflow/core/storyflow_variant.gd")
 
-## Main runtime component for executing StoryFlow dialogues.
+## Main runtime component for executing StoryFlow Editor dialogues.
 ##
-## Add this node to any scene that should run StoryFlow scripts. Configure
+## Add this node to any scene that should run StoryFlow Editor scripts. Configure
 ## the [member script_path] in the Inspector, then call [method start_dialogue]
 ## to begin execution.
 ##
@@ -84,6 +85,11 @@ signal script_ended(script_path_name: String)
 signal error_occurred(message: String)
 signal background_image_changed(image_path: String)
 signal audio_play_requested(audio_path: String, loop: bool)
+## The dialogue log changed: read [method get_dialogue_log] to redraw it.
+## A handler only reads the log; any call that changes the dialogue (choose, advance, stop, start or Back) is
+## deferred with [method Object.call_deferred], because the signal fires in the middle of the component's own work:
+## inside [method select_option], before a line's [signal dialogue_updated] and before [signal dialogue_restored].
+signal dialogue_log_changed()
 
 # =============================================================================
 # Internal State
@@ -96,7 +102,13 @@ var _pending_rollback_availability := false
 var _rollback = null
 var _rollback_was_enabled: bool = false
 var _rollback_depth: int = 0
+## A walk's loop is running: the node a handler moves on to is handed to it, not called into.
+var _walking: bool = false
+## The node the running walk goes on to next, handed over by the node it just ran.
+var _walk_next: Dictionary = {}
 var _session_generation: int = 0
+## Errors reported so far, so a walk can tell whether it stopped on one.
+var _reported_errors: int = 0
 var _tearing_down: bool = false
 var _rollback_audio: Dictionary = {}
 var _context: StoryFlowExecutionContext = null
@@ -113,6 +125,8 @@ var _audio_advance_allow_skip: bool = false
 var _dialogue_entry_serial: int = 0
 var _restored_dialogue_serial: int = -1
 var _current_speaker_path: String = ""
+## Each line as shown and each reply chosen, kept after the dialogue ends: the next start clears it.
+var _dialogue_log: StoryFlowDialogueLog = StoryFlowDialogueLog.new()
 
 ## Whether THIS component currently holds a registration on the manager's active-dialogue count.
 ##
@@ -145,6 +159,7 @@ func _ready() -> void:
 	_audio = StoryFlowAudioController.new()
 	_audio.initialize(self, dialogue_audio_bus, dialogue_volume_db)
 	_audio.playback_finished.connect(_on_dialogue_audio_finished)
+	_dialogue_log.changed.connect(func(): dialogue_log_changed.emit())
 	_build_dispatch_table()
 
 
@@ -220,7 +235,7 @@ func start_dialogue_with_script(path: String) -> void:
 
 	var project: StoryFlowProject = mgr.get_project()
 	if not project:
-		_report_error("No StoryFlow project loaded. Import a project or set it via StoryFlowRuntime.")
+		_report_error("No StoryFlow Editor project loaded. Import a project or set it via StoryFlowRuntime.")
 		return
 
 	var script_asset: StoryFlowScript = project.get_storyflow_script(path)
@@ -297,6 +312,12 @@ func start_dialogue_with_script(path: String) -> void:
 	if starting_generation != _session_generation or _rollback != registration or not _counted_dialogue_start:
 		return
 
+	# The last dialogue's log stayed readable until now. This one's starts empty, before its UI is made,
+	# and a listener of the clear may stop or restart the dialogue.
+	_dialogue_log.clear()
+	if starting_generation != _session_generation:
+		return
+
 	# Create dialogue UI (use built-in default if none assigned)
 	var ui_scene: PackedScene = dialogue_ui_scene
 	if not ui_scene:
@@ -315,23 +336,32 @@ func start_dialogue_with_script(path: String) -> void:
 		else:
 			push_warning("StoryFlow: failed to instantiate dialogue UI scene for '%s'" % path)
 
-	# Broadcast start events
+	# Broadcast start events. The script's path now, never an old path it was found by, so a host
+	# pairing script_started with script_ended by path always finds a match.
 	dialogue_started.emit()
 	if starting_generation != _session_generation:
 		return
-	script_started.emit(path)
+	script_started.emit(script_asset.script_path)
 	if starting_generation != _session_generation:
 		return
 
 	# Find start node and begin execution
+	var errors_before := _reported_errors
 	var start_node: Dictionary = script_asset.get_start_node()
 	if not start_node.is_empty():
 		if script_asset.find_connection_by_source_handle(StoryFlowHandles.source("0")).is_empty():
 			_report_error("Start node is not connected")
-			return
-		_process_node(start_node)
+		else:
+			_walk_now(_process_node.bind(start_node))
+			_end_called_scripts_left_without_a_line(0)
 	else:
 		_report_error("Start node (id=0) not found in script")
+
+	# The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
+	# rather than staying active, where it would refuse every save load until the game stopped it.
+	if _reported_errors != errors_before and starting_generation == _session_generation and _context.is_executing \
+			and not _context.is_waiting_for_input and _context.current_dialogue_state == null:
+		stop_dialogue()
 
 
 ## Resolve the node the dialogue UI attaches under, routed by the UI root's type.
@@ -423,8 +453,13 @@ func select_option(option_id: String) -> void:
 	# Continue from the selected option. With nothing connected it is a dead end, even inside a
 	# forEach body: the dialogue is re-rendered below rather than the loop moved on.
 	var source_handle := StoryFlowHandles.source(dialogue_node_id, option_id)
+	var walk_depth := _context.call_stack.size()
 	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
-		_process_next_node(source_handle)
+		# Only a wire takes the story off the line: the log adds the reply, and the line's entry keeps what it showed.
+		_dialogue_log.reply(state.find_option(option_id).text)
+		_dialogue_log.leave()
+		_walk_now(_process_next_node.bind(source_handle))
+		_end_called_scripts_left_without_a_line(walk_depth)
 
 	# End processing chain — flush any deferred re-render
 	_is_processing_chain = false
@@ -437,8 +472,11 @@ func select_option(option_id: String) -> void:
 	if not _context.is_waiting_for_input and _context.is_executing:
 		var node: Dictionary = _context.current_script.get_node(saved_dialogue_node_id)
 		if not node.is_empty() and node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+			# The line is shown again, so the flow count restarts as in _handle_dialogue
+			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
+			_present_to_dialogue_log(_context.current_dialogue_state)
 			dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -489,7 +527,11 @@ func advance_dialogue() -> void:
 
 	_is_processing_chain = true
 	_dialogue_dirty = false
-	_process_next_node(header_handle)
+	var walk_depth := _context.call_stack.size()
+	# The header's wire takes the story off the line, whose log entry keeps what it showed.
+	_dialogue_log.leave()
+	_walk_now(_process_next_node.bind(header_handle))
+	_end_called_scripts_left_without_a_line(walk_depth)
 	_is_processing_chain = false
 	_flush_deferred_dialogue_update()
 	if _rollback:
@@ -499,8 +541,10 @@ func advance_dialogue() -> void:
 	if not _context.is_waiting_for_input and _context.is_executing:
 		var node: Dictionary = _context.current_script.get_node(dialogue_node_id)
 		if not node.is_empty() and node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+			_context.flow_call_stack.clear()
 			_context.current_dialogue_state = _build_dialogue_state(node)
 			_context.is_waiting_for_input = true
+			_present_to_dialogue_log(_context.current_dialogue_state)
 			dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -546,6 +590,7 @@ func resume_dialogue() -> void:
 		return
 	_context.is_paused = false
 	if _context.is_waiting_for_input:
+		_present_to_dialogue_log(_context.current_dialogue_state)
 		dialogue_updated.emit(_context.current_dialogue_state)
 
 
@@ -618,7 +663,7 @@ func _rollback_capture_state() -> Dictionary:
 	return {"version": 1, "revision": _rollback.revision, "session": _session_generation, "context": context_data, "globals": scope.get_global_variables(),
 		"characters": characters, "overlay": scope.get_data_asset_overlay(), "used": scope.get_used_once_only_options(),
 		"presentation": presentation, "rng": _rollback.rng_state, "audio": audio,
-		"waitingAudio": _waiting_for_audio_advance, "audioSkip": _audio_advance_allow_skip}
+		"waitingAudio": _waiting_for_audio_advance, "audioSkip": _audio_advance_allow_skip, "log": _dialogue_log.mark()}
 
 
 func _rollback_prepare_state(data: Dictionary, recovery: bool) -> Dictionary:
@@ -803,6 +848,14 @@ func _rollback_commit_state(prepared: Dictionary, recovery: bool) -> bool:
 	return true
 
 
+## Back's part of the dialogue log, once the commit succeeded: the log drops what came after the mark the
+## restored line's snapshot took, and the restored line is presented, so its entry follows it again.
+func _rollback_restore_log(mark: Variant) -> void:
+	if mark is Dictionary:
+		_dialogue_log.restore(mark)
+	_present_to_dialogue_log(_context.current_dialogue_state)
+
+
 ## The actual player, including a paused line or audio retained after dialogue ends.
 func get_current_dialogue_audio_player() -> AudioStreamPlayer:
 	return _audio.get_player() if _audio else null
@@ -819,6 +872,15 @@ func get_dialogue_audio_playback_serial() -> int:
 ## Get the current dialogue state.
 func get_current_dialogue() -> StoryFlowDialogueState:
 	return _context.current_dialogue_state
+
+
+## The dialogue log: each line as shown and each reply chosen, oldest first, as copies. A line is
+## [code]{"seq", "kind": "line", "node_id", "speaker", "text", "blocks"}[/code] with its blocks a
+## [PackedStringArray]; a reply is [code]{"seq", "kind": "reply", "text"}[/code]. It keeps the
+## newest 200 entries, stays readable after the dialogue ends and is cleared by the next start.
+## [signal dialogue_log_changed] tells of each change.
+func get_dialogue_log() -> Array:
+	return _dialogue_log.entries()
 
 
 ## Check if dialogue is currently active.
@@ -1005,6 +1067,10 @@ func _apply_character_variable(character_reference: String, variable_name: Strin
 			key = StoryFlowCharacter.resolve_character_key(mgr.get_character_id_bridge(), mgr.get_runtime_characters(), character_reference, mgr)
 		character = mgr.get_runtime_character(key)
 	var result := _apply_character_variable_owned(character, variable_name, value)
+	# A write that landed drops the memo as a node write does. A component never added to the tree
+	# has no context, and no memo to drop.
+	if result and _context != null:
+		_context.clear_boolean_memo()
 	if guarded:
 		scope.end_rollback_mutation()
 	return result
@@ -1936,6 +2002,7 @@ func reset_variables() -> void:
 	if _context.current_script:
 		_context.local_variables = StoryFlowVariant.deep_copy_variables(_context.current_script.variables)
 		_context.build_variable_name_index(_context.current_script.variables, false)
+		_context.clear_boolean_memo()
 	if guarded:
 		scope.end_rollback_mutation()
 
@@ -1998,6 +2065,7 @@ func _build_dispatch_table() -> void:
 
 	# Enum / random
 	_node_handlers[NT.SWITCH_ON_ENUM] = _handle_switch_on_enum
+	_node_handlers[NT.SWITCH_ON_ENUM_VALUE] = _handle_switch_on_enum_value
 	_node_handlers[NT.RANDOM_BRANCH] = _handle_random_branch
 	_node_handlers[NT.BLOCK_ROLLBACK] = _handle_block_rollback
 
@@ -2128,24 +2196,60 @@ func _build_dispatch_table() -> void:
 # Core Processing
 # =============================================================================
 
+## Goes on to a node. Inside a walk the node is handed to the walk's loop, which runs it once the
+## node that moved on to it has returned, so a run of any length takes no more GDScript calls than
+## one node does. Outside a walk it starts one.
 func _process_node(node: Dictionary) -> void:
 	if node.is_empty():
 		return
-	if not _context.is_executing:
+	if _walking:
+		_walk_next = node
 		return
-	if _context.is_paused:
-		return
+	_walk(node)
 
-	# Processing depth protection against cyclic graphs
-	if _context.processing_depth >= StoryFlowExecutionContext.MAX_PROCESSING_DEPTH:
-		_report_error("Max processing depth exceeded (%d) - possible cyclic graph" % StoryFlowExecutionContext.MAX_PROCESSING_DEPTH)
-		stop_dialogue()
-		return
-	var processing_context := _context
-	if _rollback:
+
+## Runs `continuation` as a walk of its own, to its end, even inside another walk: for a caller that
+## needs the walk done before it goes on, such as a For Each looking at what its body asked for.
+func _walk_now(continuation: Callable) -> void:
+	var outer_walking := _walking
+	_walking = false
+	continuation.call()
+	_walking = outer_walking
+
+
+## A walk from `node`: each node in turn until one hands over no next node, which is a line, an end, a
+## dead end or a stop. The depth counts the nodes of this walk on top of any walk it runs inside, the
+## way the nested calls of the recursive walk did, and the processing guard reads it.
+func _walk(node: Dictionary) -> void:
+	var walk_context := _context
+	var outer_walking := _walking
+	var outer_next := _walk_next
+	var depth_before := walk_context.processing_depth
+	var counted := _rollback != null
+	if counted:
 		_rollback_depth += 1
-	_context.processing_depth += 1
+	_walking = true
+	var next := node
+	while not next.is_empty() and _context == walk_context and walk_context.is_executing and not walk_context.is_paused:
+		_walk_next = {}
+		# Processing depth protection against cyclic graphs
+		if walk_context.processing_depth >= StoryFlowExecutionContext.MAX_PROCESSING_DEPTH:
+			_report_error("Max processing depth exceeded (%d) - possible cyclic graph" % StoryFlowExecutionContext.MAX_PROCESSING_DEPTH)
+			stop_dialogue()
+			break
+		walk_context.processing_depth += 1
+		_run_node(next)
+		next = _walk_next
+	_walking = outer_walking
+	_walk_next = outer_next
+	walk_context.processing_depth = depth_before
+	if counted and _rollback_depth > 0:
+		_rollback_depth -= 1
+	if _rollback:
+		_rollback.capture()
 
+
+func _run_node(node: Dictionary) -> void:
 	_context.current_node_id = node.get("id", "")
 
 	var node_type: StoryFlowTypes.NodeType = node.get("type", StoryFlowTypes.NodeType.UNKNOWN)
@@ -2167,12 +2271,6 @@ func _process_node(node: Dictionary) -> void:
 		# do not freeze on plugin versions that predate the node type.
 		push_warning("StoryFlow: Unsupported node type '%s' at node %s, skipping" % [node.get("type_string", ""), node.get("id", "")])
 		_process_next_node(StoryFlowHandles.source(node.get("id", "")))
-
-	processing_context.processing_depth = maxi(0, processing_context.processing_depth - 1)
-	if _rollback_depth > 0:
-		_rollback_depth -= 1
-	if _rollback:
-		_rollback.capture()
 
 
 func _process_next_node(source_handle: String) -> void:
@@ -2275,20 +2373,7 @@ func _handle_end(node: Dictionary) -> void:
 			return
 
 		if frame.script_asset:
-			_context.current_script = frame.script_asset
-			_context.local_variables = frame.saved_variables
-			_context.build_variable_name_index(_context.local_variables, false)
-
-			# Restore flow call stack
-			_context.flow_call_stack = frame.saved_flow_stack.duplicate()
-			_context.loop_stack.assign(frame.saved_loop_stack)
-			_context.node_runtime_states = frame.saved_node_runtime_states
-			# Caller expression memo predates callee writes; retained execution outputs stay intact.
-			_context.clear_boolean_memo()
-			for caller_node_id in _context.node_runtime_states:
-				var caller_node: Dictionary = _context.current_script.get_node(caller_node_id)
-				if caller_node.get("type") in [StoryFlowTypes.NodeType.GET_BOOL, StoryFlowTypes.NodeType.SET_BOOL]:
-					_context.node_runtime_states[caller_node_id].cached_output = null
+			_restore_caller(frame)
 
 			# Map output values using the RunScript node's scriptOutputs.
 			# Edge handles use scriptInterface output IDs, not variable IDs.
@@ -2339,6 +2424,38 @@ func _handle_end(node: Dictionary) -> void:
 		stop_dialogue()
 
 
+## Makes the caller in a popped call frame current again: its script, locals, flows, loops and node state.
+func _restore_caller(frame: StoryFlowCallFrame) -> void:
+	_context.current_script = frame.script_asset
+	_context.local_variables = frame.saved_variables
+	_context.build_variable_name_index(_context.local_variables, false)
+
+	# Restore flow call stack
+	_context.flow_call_stack = frame.saved_flow_stack.duplicate()
+	_context.loop_stack.assign(frame.saved_loop_stack)
+	_context.node_runtime_states = frame.saved_node_runtime_states
+	# Caller expression memo predates callee writes; retained execution outputs stay intact.
+	_context.clear_boolean_memo()
+
+
+## A walk that ran out of connections inside a called script, before that script showed a line, left the
+## story in that script while the line on screen is the caller's. Each such script ends where it stopped, as
+## if nothing were connected after its Run Script: no outputs come back and the Run Script's output is not
+## followed. Back in the caller a For Each around the call moves on, and otherwise the walk ends there too.
+func _end_called_scripts_left_without_a_line(walk_depth: int) -> void:
+	while _context.is_executing and not _context.is_waiting_for_input and _context.call_stack.size() > walk_depth:
+		_context.loop_stack.clear()
+		var frame: StoryFlowCallFrame = _context.call_stack.pop_back()
+		var ended_script_path := _context.current_script.script_path if _context.current_script else ""
+		_sf_trace('SCRIPT RETURN "%s"' % ended_script_path)
+		var ending_generation := _session_generation
+		script_ended.emit(ended_script_path)
+		if ending_generation != _session_generation or not frame.script_asset:
+			return
+		_restore_caller(frame)
+		_walk_now(_end_loop_body)
+
+
 func _handle_branch(node: Dictionary) -> void:
 	# Process boolean chain to cache results
 	if _evaluator:
@@ -2378,8 +2495,25 @@ func _handle_dialogue(node: Dictionary) -> void:
 	# Check if this is a fresh entry or returning from a Set* node
 	var is_fresh_entry := _context.entering_dialogue_via_edge
 	_context.entering_dialogue_via_edge = false
+	var by_set := _context.returning_to_line_by_set
+	_context.returning_to_line_by_set = false
 	if is_fresh_entry:
 		_dialogue_entry_serial += 1
+
+	# The log enters a fresh line and another line than the one on screen. A walk back to the line on screen enters
+	# it only from one of the Set nodes StoryFlow Editor walks back from, and only while the log follows no line, as
+	# when the story left the line for that Set node. Every other walk back shows the line again without entering it.
+	var on_screen := _context.current_dialogue_state
+	if is_fresh_entry or on_screen == null or on_screen.node_id != node.get("id", "") \
+			or (by_set and _dialogue_log.mark().live == null):
+		_dialogue_log.enter()
+
+	# A line ends the walk that led to it. Run Flow is a jump, so the flow frames pushed on the way
+	# are never returned to, and a story that loops back through Run Flow (a menu's Back, a shop)
+	# piled them up until the 50-frame limit stopped it. That limit is for loops with no pause, so
+	# the count restarts at every line, here and where a dead end shows its line again. Exit flows
+	# push and pop in one step, and a caller's frames wait in its call frame.
+	_context.flow_call_stack.clear()
 
 	# Clear evaluation cache for fresh option visibility evaluation
 	if _evaluator:
@@ -2391,6 +2525,10 @@ func _handle_dialogue(node: Dictionary) -> void:
 	# type default — the one render the gate was authored for.
 	_context.restore_live_loop_outputs()
 
+	# The Image, Audio and Character pins are evaluated on a fresh entry and kept when the same
+	# line is shown again (after a Set node, an option's dead end), as the HTML runtime caches them.
+	var media := _dialogue_media(node, is_fresh_entry)
+
 	# Build dialogue state
 	_context.current_dialogue_state = _build_dialogue_state(node)
 	_context.is_waiting_for_input = true
@@ -2401,7 +2539,7 @@ func _handle_dialogue(node: Dictionary) -> void:
 	#   Has image → emit background_image_changed with the image key
 	#   No image + imageReset=true → emit with empty string to clear
 	#   No image + imageReset=false → do nothing (previous background persists)
-	var dialogue_image_key: String = data.get("image", "")
+	var dialogue_image_key: String = media.dialogue_image
 	if dialogue_image_key != "":
 		_sf_trace('IMAGE "%s"' % dialogue_image_key)
 		background_image_changed.emit(dialogue_image_key)
@@ -2438,6 +2576,7 @@ func _handle_dialogue(node: Dictionary) -> void:
 	var tags_snapshot: Array = _context.current_dialogue_state.tags.duplicate() if is_fresh_entry else []
 
 	# Broadcast update
+	_present_to_dialogue_log(_context.current_dialogue_state)
 	dialogue_updated.emit(_context.current_dialogue_state)
 
 	# Fire dialogue tags — presentation cues emitted once per tag, in authored
@@ -2469,6 +2608,7 @@ func _handle_run_script(node: Dictionary) -> void:
 	var target_script_path: String = data.get("script", "")
 	if target_script_path.is_empty():
 		push_warning("StoryFlow: RunScript node has no script selected")
+		_end_loop_body()
 		return
 
 	var mgr := get_manager()
@@ -2485,6 +2625,17 @@ func _handle_run_script(node: Dictionary) -> void:
 	if not target_script:
 		_report_error("Script not found: %s" % target_script_path)
 		return
+
+	# A called script whose Start leads nowhere is refused before it becomes the current script, as a
+	# missing one is, so the walk ends in this script and the line it started from is shown again
+	if not target_script.get_start_node().is_empty():
+		var start_edge: Dictionary = target_script.find_connection_by_source_handle(StoryFlowHandles.source("0"))
+		if start_edge.is_empty():
+			_report_error("Script's Start node is not connected")
+			return
+		if target_script.get_node(start_edge.get("target", "")).is_empty():
+			_report_error("Target node not found: %s" % start_edge.get("target", ""))
+			return
 
 	# Evaluate parameter values BEFORE pushing (while still in calling script context)
 	var param_values: Dictionary = {}
@@ -2515,16 +2666,21 @@ func _handle_run_script(node: Dictionary) -> void:
 			else:
 				# Scalar parameters use "{type}-param-{id}" handle suffix
 				var handle_suffix := param_type + "-param-" + param_id
+				if param_type == "map":
+					# Map parameters use the handle carrying the declared key and value types,
+					# "map-{keyType}-{valueType}-param-{id}", as the editor builds it. A missing
+					# type is "string", the editor's default (Unreal does the same).
+					var key_type := str(param.get("keyType", "")) if str(param.get("keyType", "")) != "" else "string"
+					var value_type := str(param.get("valueType", "")) if str(param.get("valueType", "")) != "" else "string"
+					handle_suffix = StoryFlowHandles.in_map(key_type, value_type, "param-" + param_id)
 				# Nothing wired passes the type's empty value (HTML getTypedInput); an unwired map
 				# passes nothing and the called script keeps its declared map
 				if param_type == "map" and _context.current_script.find_input_edge(node["id"], handle_suffix).is_empty():
 					continue
 
 				if param_type == "map":
-					# Map parameters resolve by EXPLICIT handle ("map-param-{id}"):
-					# the editor's scriptInterface carries no key/value types for
-					# map params, so unlike map op handles none are baked into the
-					# handle ID. Maps cross the call boundary BY VALUE (HTML's
+					# Map parameters resolve by the K/V handle built above. Maps
+					# cross the call boundary BY VALUE (HTML's
 					# getTypedInput hands over `new Map(...)`): snapshot the
 					# entries so the callee's variable never aliases the caller's.
 					# Wired-but-unresolved passes an empty map (HTML's getMapInput
@@ -2585,7 +2741,8 @@ func _handle_run_script(node: Dictionary) -> void:
 	_context.flow_call_stack.clear()
 
 	var calling_generation := _session_generation
-	script_started.emit(target_script_path)
+	# The called script's path now, as its script_ended will carry, never an old path it was found by
+	script_started.emit(target_script.script_path)
 	if calling_generation != _session_generation:
 		return
 
@@ -2599,9 +2756,6 @@ func _handle_run_script(node: Dictionary) -> void:
 	# Start from node 0 in new script
 	var start_node: Dictionary = target_script.get_start_node()
 	if not start_node.is_empty():
-		if target_script.find_connection_by_source_handle(StoryFlowHandles.source("0")).is_empty():
-			_report_error("Script's Start node is not connected")
-			return
 		_process_node(start_node)
 	else:
 		_report_error("Start node not found in script: %s" % target_script_path)
@@ -2612,6 +2766,7 @@ func _handle_run_flow(node: Dictionary) -> void:
 	var flow_id: String = data.get("flowId", "")
 	if flow_id.is_empty():
 		push_warning("StoryFlow: RunFlow node has no flow selected")
+		_end_loop_body()
 		return
 
 	if _context.flow_call_stack.size() >= StoryFlowExecutionContext.MAX_FLOW_DEPTH:
@@ -2827,13 +2982,39 @@ func _handle_switch_on_enum(node: Dictionary) -> void:
 			enum_value = val.get_string("")
 
 	var source_handle := StoryFlowHandles.source(node["id"], enum_value)
-	_process_next_node(source_handle)
+	# An unconnected output at the end of a ForEach body is a finished iteration: _process_next_node
+	# continues the loop. Anywhere else the walk stops here, and the editor warns.
+	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty() or not _context.loop_stack.is_empty():
+		_process_next_node(source_handle)
+	else:
+		push_warning("StoryFlow: switchOnEnum node %s has no output connected for enum value '%s'" % [node["id"], enum_value])
+
+
+func _handle_switch_on_enum_value(node: Dictionary) -> void:
+	# The value arrives on the enum pin, so a character's or a Data Asset's enum can drive it
+	var node_id: String = node["id"]
+	var enum_value := ""
+	if _evaluator:
+		enum_value = _evaluator.evaluate_enum_input(node_id, StoryFlowHandles.IN_ENUM1, "")
+
+	# Connections are looked up by their exact handle, so "Act1" never leaves through "Act10". A value
+	# with no wire of its own leaves through Default, "source-<id>-", which is also the handle the
+	# empty value of an unwired pin builds. With neither connected, the end of a ForEach body is a
+	# finished iteration: _process_next_node continues the loop.
+	var source_handle := StoryFlowHandles.source(node_id, enum_value)
+	if _context.current_script.find_connection_by_source_handle(source_handle).is_empty():
+		source_handle = StoryFlowHandles.source(node_id, StoryFlowHandles.OUT_DEFAULT)
+	if not _context.current_script.find_connection_by_source_handle(source_handle).is_empty() or not _context.loop_stack.is_empty():
+		_process_next_node(source_handle)
+	else:
+		push_warning("StoryFlow: switchOnEnumValue node %s has no output connected for enum value '%s'" % [node_id, enum_value])
 
 
 func _handle_random_branch(node: Dictionary) -> void:
 	var data: Dictionary = node.get("data", {})
 	var options: Array = data.get("randomBranchOptions", [])
 	if options.size() == 0:
+		_end_loop_body()
 		return
 
 	# Calculate total weight (resolve connected integer handles per option)
@@ -2849,8 +3030,13 @@ func _handle_random_branch(node: Dictionary) -> void:
 		resolved_weights.append(w)
 		total_weight += w
 
-	# If all weights are zero, fall back to first option
+	# If all weights are zero, fall back to first option. The draw is still spent, as the editor
+	# rolls before it finds no option to land in, so the draws after this one match.
 	if total_weight <= 0:
+		if _context.rollback_rng:
+			_context.rollback_rng.next_uint()
+		else:
+			randi()
 		var first_option: Dictionary = options[0]
 		var source_handle := StoryFlowHandles.source(node["id"], first_option.get("id", ""))
 		_process_next_node(source_handle)
@@ -3273,6 +3459,8 @@ func _update_connected_array_variable(node: Dictionary, array_handle_suffix: Str
 				if val is StoryFlowVariant:
 					val.set_array(new_array)
 					_sf_trace('VAR SET "%s.%s" global=true value=[%d elements]' % [char_path, var_name, new_array.size()])
+					# A character write skips _notify_variable_changed, so it drops the memo itself
+					_context.clear_boolean_memo()
 		return
 
 	# Handle local/global script variable arrays
@@ -3427,7 +3615,7 @@ func _run_loop_body(node: Dictionary, node_state: StoryFlowNodeRuntimeState) -> 
 	var was_running := node_state.loop_running
 	node_state.loop_running = true
 	node_state.loop_continue = false
-	_process_next_node(StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_LOOP_BODY))
+	_walk_now(_process_next_node.bind(StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_LOOP_BODY)))
 	node_state.loop_running = was_running
 	var again := node_state.loop_continue and context == _context and context.is_executing and not context.is_paused
 	node_state.loop_continue = false
@@ -3436,6 +3624,15 @@ func _run_loop_body(node: Dictionary, node_state: StoryFlowNodeRuntimeState) -> 
 		context.current_node_id = node["id"]
 		_sf_trace("NODE %s %s" % [node["id"], node.get("type_string", "")])
 	return again
+
+
+## A node set up wrong runs nothing after it, so inside a For Each body it ends the iteration, as a
+## node with nothing connected after it does. Stopping instead would leave the loop open.
+func _end_loop_body() -> void:
+	if _context.loop_stack.size() > 0:
+		var loop_frame: StoryFlowLoopFrame = _context.loop_stack.back()
+		if loop_frame.type == StoryFlowTypes.LoopType.FOR_EACH:
+			_continue_for_each_loop(loop_frame.node_id)
 
 
 func _continue_for_each_loop(node_id: String) -> void:
@@ -3928,6 +4125,7 @@ func _handle_set_character_var(node: Dictionary) -> void:
 				# built-ins are never map-typed.
 				if char_val is StoryFlowVariant and char_var.get("type", -1) == StoryFlowTypes.VariableType.MAP:
 					char_val.set_map(snapshot) # fresh storage — never aliases the source
+					_context.clear_boolean_memo()
 					character_variable_changed.emit(character_path, variable_name, char_val)
 				else:
 					print_verbose("StoryFlow: SetCharacterVar map write skipped - variable '%s' on '%s' missing or not map-typed" % [variable_name, character_path])
@@ -4020,6 +4218,8 @@ func _handle_set_character_var(node: Dictionary) -> void:
 					print_verbose("StoryFlow: SetCharacterVar write skipped - variable '%s' on '%s' does not match the node's declared type" % [variable_name, character_path])
 
 	if mutated:
+		# The booleans memoized on the old value go first, as for a script variable
+		_context.clear_boolean_memo()
 		character_variable_changed.emit(character_path, variable_name, new_value)
 
 	_handle_set_node_end(node, StoryFlowHandles.source(node["id"], StoryFlowHandles.OUT_FLOW))
@@ -4274,6 +4474,17 @@ func _data_asset_trace_value(value: StoryFlowVariant, data: Dictionary) -> Strin
 # Set Node End Handling (special no-outgoing-edge behavior)
 # =============================================================================
 
+## The Set nodes StoryFlow Editor's runtime walks back from when nothing follows them, to the line their exec input
+## comes from. Play Audio, Set Background Image and the array and map entry nodes end its walk there instead.
+const SET_NODES_BACK_TO_THE_LINE := [
+	StoryFlowTypes.NodeType.SET_BOOL, StoryFlowTypes.NodeType.SET_INT, StoryFlowTypes.NodeType.SET_FLOAT,
+	StoryFlowTypes.NodeType.SET_STRING, StoryFlowTypes.NodeType.SET_ENUM, StoryFlowTypes.NodeType.SET_IMAGE,
+	StoryFlowTypes.NodeType.SET_CHARACTER, StoryFlowTypes.NodeType.SET_DATA, StoryFlowTypes.NodeType.SET_AUDIO,
+	StoryFlowTypes.NodeType.SET_MAP, StoryFlowTypes.NodeType.SET_CHARACTER_VAR,
+	StoryFlowTypes.NodeType.SET_DATA_ASSET_VARIABLE,
+]
+
+
 func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 	# Check if there's an outgoing edge
 	var out_edge: Dictionary = _context.current_script.find_connection_by_source_handle(source_handle)
@@ -4299,6 +4510,10 @@ func _handle_set_node_end(node: Dictionary, source_handle: String) -> void:
 			var source_id: String = conn.get("source", "")
 			var source_node: Dictionary = _context.current_script.get_node(source_id)
 			if not source_node.is_empty() and source_node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
+				# StoryFlow Editor's runtime walks back only from these Set nodes, to the line their exec input
+				# comes from, and its log may enter that line again (see _handle_dialogue).
+				_context.returning_to_line_by_set = node.get("type", -1) in SET_NODES_BACK_TO_THE_LINE \
+					and _context.current_script.find_input_edge(node.get("id", ""), "0").get("source", "") == source_id
 				_process_node(source_node)
 				return
 
@@ -4317,19 +4532,19 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	var mgr := get_manager()
 	var project: StoryFlowProject = mgr.get_project() if mgr else null
 
+	# The line's Image, Audio and Character, as its pins gave them on entry
+	var media := _dialogue_media(dialogue_node)
+
 	# IMPORTANT: Resolve character FIRST so {Character.Name} interpolation works
-	var character_path: String = data.get("character", "")
-	# Id-first speaker resolution (characters engine contract §4): characterRefId through
-	# the bridge — NODE lane, so the context's latch pair — with the path field as the
-	# fall-back, returned verbatim so the pre-P4 lines below behave byte-identically.
-	if mgr:
-		character_path = StoryFlowCharacter.resolve_character_ref(
-			_context.character_id_bridge, mgr.get_runtime_characters(),
-			str(data.get("characterRefId", "")), character_path, _context)
+	# Id-first speaker resolution (characters engine contract §4), done with the pin: a wired
+	# value through the bridge, else characterRefId with the path field as the fall-back,
+	# returned verbatim so the pre-P4 lines below behave byte-identically.
+	var character_path: String = media.dialogue_speaker
 	if character_path != "" and mgr:
 		var character: StoryFlowCharacter = mgr.get_runtime_character(character_path)
 		if character:
-			_current_speaker_path = StoryFlowCharacter.normalize_path(character_path)
+			# Its key now, also when a path it had before it moved in StoryFlow Editor found it
+			_current_speaker_path = character.character_path
 			var char_data := StoryFlowCharacterData.new()
 			# Authored names resolve at read time; player-written names remain literal.
 			char_data.character_path = character_path
@@ -4372,7 +4587,7 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	state.text = _text.interpolate(_text.get_string(text_key, language_code))
 
 	# Resolve image asset with persistence logic
-	var image_key: String = data.get("image", "")
+	var image_key: String = media.dialogue_image
 	if image_key != "":
 		state.image_key = image_key
 		state.image = _resolve_image_asset(image_key, project, null)
@@ -4394,7 +4609,7 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 				state.image = _context.persistent_image_texture
 
 	# Resolve audio asset
-	var audio_key: String = data.get("audio", "")
+	var audio_key: String = media.dialogue_audio
 	if audio_key != "":
 		state.audio_key = audio_key
 		state.audio = _audio.resolve_audio_asset(audio_key, _context.current_script, mgr)
@@ -4453,6 +4668,14 @@ func _build_dialogue_state(dialogue_node: Dictionary) -> StoryFlowDialogueState:
 	state.audio_allow_skip = audio_advance and data.get("audioAllowSkip", false)
 
 	return state
+
+## The Dialogue node's Image, Audio and Character as its line shows them, kept on the node's
+## state: evaluated when [param fresh] or never evaluated, else the values of the last entry.
+func _dialogue_media(dialogue_node: Dictionary, fresh: bool = false) -> StoryFlowNodeRuntimeState:
+	var media := _context.get_node_state(dialogue_node.get("id", ""))
+	if (fresh or not media.has_dialogue_media) and _evaluator:
+		_evaluator.evaluate_dialogue_media(dialogue_node, media)
+	return media
 
 # =============================================================================
 # String Resolution
@@ -4590,6 +4813,10 @@ func _set_variable_from_result_owned(result: Dictionary, value: StoryFlowVariant
 # =============================================================================
 
 func _notify_variable_changed(variable: Dictionary, is_global: bool) -> void:
+	# Every variable write lands here, so here the booleans memoized on the old value are dropped,
+	# before the listeners and the re-render below read any of them
+	_context.clear_boolean_memo()
+
 	var info := StoryFlowVariableChangeInfo.new()
 	info.id = variable.get("id", variable.get("name", ""))
 	info.name = variable.get("name", "")
@@ -4611,7 +4838,23 @@ func _rebuild_and_emit_dialogue() -> void:
 	var current_node: Dictionary = _context.current_script.get_node(dialogue_node_id)
 	if not current_node.is_empty() and current_node.get("type", -1) == StoryFlowTypes.NodeType.DIALOGUE:
 		_context.current_dialogue_state = _build_dialogue_state(current_node)
+		_present_to_dialogue_log(_context.current_dialogue_state)
 		dialogue_updated.emit(_context.current_dialogue_state)
+
+
+## The line as the dialogue log takes it, before each dialogue_updated: its speaker, text and blocks as shown.
+## So a listener of that signal already reads the line in the log. As in StoryFlow Editor's runtime, the log leaves
+## out a text block with no authored text, which the line's state still holds; a block with authored text goes in
+## as shown, even when it shows nothing. The line's node data says what was authored, after a Back too.
+func _present_to_dialogue_log(state: StoryFlowDialogueState) -> void:
+	if not state:
+		return
+	var definitions: Array = _context.current_script.get_node(state.node_id).get("data", {}).get("textBlocks", [])
+	var blocks := PackedStringArray()
+	for block in state.text_blocks:
+		if not str(_rollback_find_entry(definitions, block.id).get("text", "")).is_empty():
+			blocks.append(block.text)
+	_dialogue_log.present(state.node_id, state.character.name if state.character else "", state.text, blocks)
 
 
 func _flush_deferred_dialogue_update() -> void:
@@ -4628,6 +4871,7 @@ func _on_dialogue_audio_finished() -> void:
 
 
 func _report_error(message: String) -> void:
+	_reported_errors += 1
 	push_error("[StoryFlow] %s" % message)
 	error_occurred.emit(message)
 
